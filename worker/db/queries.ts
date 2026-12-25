@@ -1,4 +1,4 @@
-import type { Database } from "../env.ts";
+import type { Database, Statement } from "../env.ts";
 import type { FeedItem } from "../feeds/parse.ts";
 import type { Lang, Source } from "../feeds/sources.ts";
 import type { Decision } from "../importance/rules.ts";
@@ -31,38 +31,49 @@ export async function loadSettings(db: Database): Promise<Settings> {
   return stored ? mergeSettings(JSON.parse(stored)) : DEFAULT_SETTINGS;
 }
 
+/** Turun başında gereken her şeyi tek çağrıda okur. */
+export async function loadRound(db: Database): Promise<{ settings: Settings; states: Map<string, SourceState> }> {
+  const [stored, states] = await db.batch<unknown>([
+    db.prepare("SELECT value FROM settings WHERE key = 'app'"),
+    db.prepare("SELECT * FROM sources"),
+  ]);
+  const app = (stored!.results as { value: string }[])[0];
+  return {
+    settings: app ? mergeSettings(JSON.parse(app.value)) : DEFAULT_SETTINGS,
+    states: new Map((states!.results as SourceState[]).map((row) => [row.id, row])),
+  };
+}
+
 export async function sourceStates(db: Database): Promise<Map<string, SourceState>> {
   const { results } = await db.prepare("SELECT * FROM sources").all<SourceState>();
   return new Map(results.map((row) => [row.id, row]));
 }
 
-export async function markSuccess(db: Database, id: string, time: number, etag: string | null, modified: string | null) {
-  await db
+export function markSuccess(db: Database, id: string, time: number, etag: string | null, modified: string | null): Statement {
+  return db
     .prepare(
       `INSERT INTO sources (id, last_checked_at, last_success_at, etag, last_modified) VALUES (?1, ?2, ?2, ?3, ?4)
        ON CONFLICT (id) DO UPDATE SET last_checked_at = ?2, last_success_at = ?2, etag = ?3, last_modified = ?4,
          failures = 0, last_error = NULL`,
     )
-    .bind(id, time, etag, modified)
-    .run();
+    .bind(id, time, etag, modified);
 }
 
-export async function markFailure(db: Database, id: string, time: number, error: string) {
-  await db
+export function markFailure(db: Database, id: string, time: number, error: string): Statement {
+  return db
     .prepare(
       `INSERT INTO sources (id, last_checked_at, failures, last_error) VALUES (?1, ?2, 1, ?3)
        ON CONFLICT (id) DO UPDATE SET last_checked_at = ?2, failures = failures + 1, last_error = ?3`,
     )
-    .bind(id, time, error.slice(0, 200))
-    .run();
+    .bind(id, time, error.slice(0, 200));
 }
 
-export async function knownKeys(db: Database, sourceId: string, keys: string[]): Promise<Set<string>> {
-  const { results } = await db
-    .prepare("SELECT key FROM articles WHERE source_id = ? AND key IN (SELECT value FROM json_each(?))")
-    .bind(sourceId, JSON.stringify(keys))
-    .all<{ key: string }>();
-  return new Set(results.map((row) => row.key));
+/** Her kaynak için zaten kayıtlı olan haber adresleri. */
+export async function knownKeys(db: Database, feeds: { sourceId: string; keys: string[] }[]): Promise<Set<string>[]> {
+  if (feeds.length === 0) return [];
+  const query = db.prepare("SELECT key FROM articles WHERE source_id = ? AND key IN (SELECT value FROM json_each(?))");
+  const rows = await db.batch<{ key: string }>(feeds.map((f) => query.bind(f.sourceId, JSON.stringify(f.keys))));
+  return rows.map(({ results }) => new Set(results.map((row) => row.key)));
 }
 
 export async function recentTokens(db: Database, lang: Lang, since: number) {
@@ -76,12 +87,15 @@ export async function recentTokens(db: Database, lang: Lang, since: number) {
   return results.map((row) => ({ clusterId: row.cluster_id, tokens: row.tokens.split(" ") }));
 }
 
-export async function createCluster(db: Database, source: Source, item: FeedItem, time: number): Promise<number> {
-  const row = await db
-    .prepare("INSERT INTO clusters (lang, title, url, source_id, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id")
-    .bind(source.lang, item.title, item.url, source.id, time)
-    .first<{ id: number }>();
-  return row!.id;
+export async function createClusters(db: Database, source: Source, items: FeedItem[], time: number): Promise<number[]> {
+  if (items.length === 0) return [];
+  const insert = db.prepare(
+    "INSERT INTO clusters (lang, title, url, source_id, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
+  );
+  const rows = await db.batch<{ id: number }>(
+    items.map((item) => insert.bind(source.lang, item.title, item.url, source.id, time)),
+  );
+  return rows.map(({ results }) => results[0]!.id);
 }
 
 export interface NewArticle {
@@ -115,16 +129,16 @@ export interface Cluster {
   critical: number;
 }
 
-/** Olayı son pencerede veren farklı kaynak sayısını günceller ve olayı döndürür. */
-export async function refreshCluster(db: Database, id: number, since: number) {
-  return db
-    .prepare(
-      `UPDATE clusters SET source_count = MAX(source_count,
-         (SELECT COUNT(DISTINCT source_id) FROM articles WHERE cluster_id = ?1 AND published_at >= ?2))
-       WHERE id = ?1 RETURNING *`,
-    )
-    .bind(id, since)
-    .first<Cluster & { source_count: number }>();
+/** Olayları son pencerede veren farklı kaynak sayısını günceller ve olayları döndürür. */
+export async function refreshClusters(db: Database, ids: number[], since: number) {
+  if (ids.length === 0) return [];
+  const update = db.prepare(
+    `UPDATE clusters SET source_count = MAX(source_count,
+       (SELECT COUNT(DISTINCT source_id) FROM articles WHERE cluster_id = ?1 AND published_at >= ?2))
+     WHERE id = ?1 RETURNING *`,
+  );
+  const rows = await db.batch<Cluster & { source_count: number }>(ids.map((id) => update.bind(id, since)));
+  return rows.flatMap(({ results }) => results);
 }
 
 export async function sentSince(db: Database, since: number): Promise<number> {
@@ -144,12 +158,14 @@ export async function saveDecision(db: Database, id: number, decision: Decision,
 
 export const MAX_ATTEMPTS = 3;
 
-/** Bekleyen bildirimleri alır ve deneme sayısını artırır. */
-export async function claimPending(db: Database) {
-  const { results } = await db
-    .prepare("UPDATE clusters SET attempts = attempts + 1 WHERE state = 'pending' AND decided_at IS NOT NULL RETURNING *")
-    .all<Cluster & { attempts: number; reason: string }>();
-  return results;
+export type PendingCluster = Cluster & { attempts: number; reason: string };
+
+/** Kaynak durumlarını yazar; aynı çağrıda bekleyen bildirimleri alıp deneme sayılarını artırır. */
+export async function finishRound(db: Database, marks: Statement[]): Promise<PendingCluster[]> {
+  const claim = db.prepare(
+    "UPDATE clusters SET attempts = attempts + 1 WHERE state = 'pending' AND decided_at IS NOT NULL RETURNING *",
+  );
+  return (await db.batch<PendingCluster>([...marks, claim])).at(-1)!.results;
 }
 
 export async function setState(db: Database, id: number, state: string) {

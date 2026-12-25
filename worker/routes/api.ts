@@ -76,7 +76,7 @@ api.get("/posts", async (c) => {
   return c.json({ posts, next: nextCursor(posts) });
 });
 
-api.get("/important", async (c) => c.json({ stories: await listImportant(c.env.DB, 100) }));
+api.get("/important", async (c) => c.json({ stories: await listImportant(c.env.DB, 50) }));
 
 api.get("/sources", async (c) => {
   const states = await sourceStates(c.env.DB);

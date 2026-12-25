@@ -8,7 +8,8 @@ export interface Statement {
 
 export interface Database {
   prepare(sql: string): Statement;
-  batch(statements: Statement[]): Promise<{ meta: { changes: number } }[]>;
+  /** Tek ağ çağrısıyla sırayla çalıştırır. */
+  batch<T = unknown>(statements: Statement[]): Promise<{ results: T[]; meta: { changes: number } }[]>;
 }
 
 export interface Env {

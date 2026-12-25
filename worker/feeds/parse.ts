@@ -71,8 +71,15 @@ function httpUrl(text: string): URL | null {
   }
 }
 
-/** Aynı haberin izleme parametreleriyle ikinci kez kaydedilmesini önler. */
-function cleanUrl(url: URL): string {
+/** URL nesnesi pahalıdır; adreslerin çoğu zaten bu sade biçimdedir ve olduğu gibi kalır. */
+const SIMPLE_URL = /^https:\/\/[a-z0-9.-]+\/(?!.*\/\.)[\w\-/.,~]*$/;
+
+/** Bağlantıyı doğrular, izleme parametrelerini atar: aynı haber ikinci kez kaydedilmesin. */
+function cleanUrl(text: string): string | null {
+  const link = text.trim();
+  if (SIMPLE_URL.test(link)) return link;
+  const url = httpUrl(link);
+  if (!url) return null;
   url.hash = "";
   for (const name of [...url.searchParams.keys()]) {
     if (/^(utm_|at_)/.test(name)) url.searchParams.delete(name);
@@ -80,14 +87,40 @@ function cleanUrl(url: URL): string {
   return url.toString();
 }
 
-function parseItem(block: string, atom: boolean): FeedItem | null {
-  const title = plain(tag(block, "title"));
-  const link = atom
-    ? attribute(block, /<link\b(?=[^>]*rel="alternate")[^>]*href="([^"]+)"/) || attribute(block, /<link\b[^>]*href="([^"]+)"/)
-    : value(tag(block, "link"));
-  const url = httpUrl(link);
-  if (!title || !url) return null;
+export interface FeedEntry {
+  key: string;
+  block: string;
+  atom: boolean;
+}
 
+/**
+ * Akıştaki haberlerin yalnızca adreslerini çıkarır. Haberlerin çoğu zaten kayıtlıdır;
+ * gerisi yalnızca yeni olanlar için parseEntry ile okunur. RSS 2.0, RSS 1.0 (RDF) ve Atom.
+ */
+export function scanFeed(xml: string): FeedEntry[] {
+  const atom = !xml.includes("<item") && xml.includes("<entry");
+  const name = atom ? "entry" : "item";
+  const open = new RegExp(`<${name}[\\s>]`, "g");
+  const entries: FeedEntry[] = [];
+  while (entries.length < MAX_ITEMS) {
+    const match = open.exec(xml);
+    if (!match) break;
+    const end = xml.indexOf(`</${name}>`, match.index);
+    if (end < 0) break;
+    const block = xml.slice(match.index, end);
+    const link = atom
+      ? attribute(block, /<link\b(?=[^>]*rel="alternate")[^>]*href="([^"]+)"/) || attribute(block, /<link\b[^>]*href="([^"]+)"/)
+      : value(tag(block, "link"));
+    const key = cleanUrl(link);
+    if (key) entries.push({ key, block, atom });
+    open.lastIndex = end;
+  }
+  return entries;
+}
+
+export function parseEntry({ key, block, atom }: FeedEntry): FeedItem | null {
+  const title = plain(tag(block, "title"));
+  if (!title) return null;
   const summary = plain(tag(block, atom ? "summary" : "description"));
   const image =
     value(tag(block, "image")) ||
@@ -96,11 +129,10 @@ function parseItem(block: string, atom: boolean): FeedItem | null {
     attribute(block, /<media:thumbnail\b[^>]*?\burl="([^"]+)"/) ||
     attribute(block, /<(?:media:content|enclosure)\b[^>]*?\b(?:url|href)="([^"]+)"/);
   const date = Date.parse(value(tag(block, atom ? "published" : "pubDate")) || value(tag(block, "updated")));
-  const clean = cleanUrl(url);
 
   return {
-    key: clean,
-    url: clean,
+    key,
+    url: key,
     title,
     summary: summary.length > MAX_SUMMARY ? `${summary.slice(0, MAX_SUMMARY - 1).trimEnd()}…` : summary,
     image: httpUrl(image)?.protocol === "https:" ? image.trim() : null,
@@ -109,20 +141,6 @@ function parseItem(block: string, atom: boolean): FeedItem | null {
   };
 }
 
-/** RSS 2.0, RSS 1.0 (RDF) ve Atom okur. */
 export function parseFeed(xml: string): FeedItem[] {
-  const atom = !xml.includes("<item") && xml.includes("<entry");
-  const name = atom ? "entry" : "item";
-  const open = new RegExp(`<${name}[\\s>]`, "g");
-  const items: FeedItem[] = [];
-  while (items.length < MAX_ITEMS) {
-    const match = open.exec(xml);
-    if (!match) break;
-    const end = xml.indexOf(`</${name}>`, match.index);
-    if (end < 0) break;
-    const item = parseItem(xml.slice(match.index, end), atom);
-    if (item) items.push(item);
-    open.lastIndex = end;
-  }
-  return items;
+  return scanFeed(xml).map(parseEntry).filter((item) => item !== null);
 }

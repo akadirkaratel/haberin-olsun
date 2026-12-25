@@ -26,7 +26,12 @@ function memoryDb(): Database & { raw: DatabaseSync } {
       },
     };
   };
-  return { raw, prepare: statement, batch: async (list) => Promise.all(list.map((s) => s.run())) };
+  return { raw, prepare: statement, batch: async (list) => {
+    const out = [];
+    for (const s of list) out.push({ ...(await s.all()), meta: { changes: 0 } });
+    calls++;
+    return out as never;
+  } };
 }
 
 const START = Date.parse("2026-12-25T12:00:00Z");
@@ -35,6 +40,7 @@ let env: Env & { DB: ReturnType<typeof memoryDb> };
 let feeds: Record<string, string | number>;
 let pushStatus: number;
 let pushes: string[];
+let calls = 0;
 
 async function phone() {
   const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
@@ -129,6 +135,17 @@ test("ulaşmayan bildirim üç kez denenir, ölü kayıt silinir", async () => {
   pushStatus = 410;
   expect((await request("/push/test", "POST")).status).toBe(502);
   expect(env.DB.raw.prepare("SELECT * FROM push_subscriptions").all()).toHaveLength(0);
+});
+
+test("yeni haber yokken tur üç veritabanı çağrısıyla biter", async () => {
+  feeds = { aa: rss([["Bir haber", START]], "aa"), "bbc-tr": rss([["Başka bir haber", START]], "bbc") };
+  await runMinute(env, START);
+  calls = 0;
+  const single = vi.spyOn(env.DB, "prepare");
+  await runMinute(env, START + 4 * MINUTE);
+  expect(calls).toBe(3);
+  expect(single.mock.calls.map(([sql]) => sql).filter((sql) => /INSERT INTO (articles|clusters)/.test(sql))).toEqual([]);
+  expect(clusters()).toHaveLength(2);
 });
 
 test("bozuk kaynak diğerini durdurmaz ve düzelince temizlenir", async () => {
