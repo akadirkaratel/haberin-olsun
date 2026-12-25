@@ -53,7 +53,7 @@ api.post("/journalists", async (c) => {
     typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, max) : "";
   const name = text(body?.name, 80);
   if (name.length < 3) return c.json({ error: "Gazetecinin adını yaz" }, 400);
-  if ((await listJournalists(c.env.DB)).length >= MAX_JOURNALISTS) {
+  if ((await listJournalists(c.env.DB)).filter((j) => j.kind !== "x").length >= MAX_JOURNALISTS) {
     return c.json({ error: `En fazla ${MAX_JOURNALISTS} kayıt eklenebilir` }, 400);
   }
   try {

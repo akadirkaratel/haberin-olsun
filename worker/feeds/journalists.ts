@@ -50,6 +50,11 @@ async function resolve(address: string): Promise<{ kind: JournalistKind; url: st
     if (!channel) throw new FollowError("Telegram kanalının adresi geçersiz");
     return { kind: "telegram", url: `https://t.me/s/${channel}` };
   }
+  if (/^(www\.|mobile\.)?(x|twitter)\.com$/.test(page.hostname)) {
+    const handle = /^\/@?(\w{1,15})\/?$/.exec(page.pathname)?.[1];
+    if (!handle) throw new FollowError("X profilinin adresi geçersiz");
+    return { kind: "x", url: `https://x.com/${handle}` };
+  }
   const kind = isYouTube(page) ? "youtube" : "rss";
   const channel = isYouTube(page) && /^\/channel\/(UC[\w-]{22})/.exec(page.pathname)?.[1];
   if (channel) return { kind, url: `https://www.youtube.com/feeds/videos.xml?channel_id=${channel}` };
@@ -80,7 +85,7 @@ export async function follow(env: Env, name: string, address: string, now: numbe
   const { kind, url } = address ? await resolve(address) : { kind: "haber" as const, url: `haber:${name}` };
   let result: FeedResult | null = null;
   let failure: string | null = null;
-  try {
+  if (kind !== "x") try {
     result = await read({ name, kind, feed_url: url });
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

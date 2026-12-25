@@ -17,9 +17,10 @@ export interface Article {
 export interface Journalist {
   id: number;
   name: string;
-  kind: "haber" | "yazi" | "youtube" | "telegram" | "rss";
+  kind: "x" | "haber" | "yazi" | "youtube" | "telegram" | "rss";
   last_success_at: number | null;
   last_error: string | null;
+  profile: string | null;
 }
 
 export interface Post {

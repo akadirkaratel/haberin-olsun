@@ -341,6 +341,19 @@ test("Telegram kanalı okunur, akışı olmayan yazar sayfasındaki liste izleni
   expect(page.posts.map((p) => p.title)).toEqual(["İlk satır", "Köşe yazısı"]);
 });
 
+test("X profili yalnızca düğme olur, okunmaya çalışılmaz", async () => {
+  const request = await client();
+  const add = async (address: string) => (await request("/journalists", "POST", { name: "Can Örnek", address })).json();
+  expect(await add("https://twitter.com/can_ornek?lang=tr")).toMatchObject({
+    journalists: [{ kind: "x", profile: "https://x.com/can_ornek", last_error: null }],
+  });
+  expect(await add("x.com/can_ornek")).toMatchObject({ error: expect.stringContaining("zaten ekli") });
+  expect(await add("https://x.com/can_ornek/status/1")).toMatchObject({ error: "X profilinin adresi geçersiz" });
+
+  await runJournalists(env, Date.now() + 60 * MINUTE);
+  expect(await (await request("/journalists")).json()).toMatchObject({ journalists: [{ last_error: null }] });
+});
+
 test("yazar sayfasında tüm sitenin akışı kabul edilmez", () => {
   const link = (href: string) => `<link rel="alternate" type="application/rss+xml" href="${href}">`;
   const page = new URL("https://gazete.test/yazar/ayse/");

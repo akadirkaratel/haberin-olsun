@@ -50,7 +50,7 @@ Kota biterse haberler özgün dilinde kalır ve kota yenilenince çevrilir. Kart
 gelir. YouTube kanalının, herkese açık Telegram kanalının ya da yazdığı sitenin adresi yazılırsa o izlenir: sitenin yazara ait RSS
 akışı varsa oradan, yoksa yazarın sayfasındaki yazı listesinden
 (ör. gazetenin yazar sayfası). Google Haberler, Cloudflare'i engellediği için kullanılmaz. Aynı kişi için birden çok adres eklenebilir.
-X (Twitter) ücretsiz okunamadığı için desteklenmez.
+X (Twitter) ücretsiz okunamaz; X profilinin adresi yazılırsa gazetecinin adının yanında profili açan bir düğme çıkar.
 Her kayıt en sık 15 dakikada bir okunur; bu haberler bildirim üretmez.
 
 ## Simge
