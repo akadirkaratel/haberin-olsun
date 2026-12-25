@@ -34,7 +34,7 @@ api.get("/articles", async (c) => {
   return c.json({ articles, next: articles.length === PAGE && last ? `${last.published_at}_${last.id}` : null });
 });
 
-api.get("/important", async (c) => c.json({ stories: await listImportant(c.env.DB, 100) }));
+api.get("/important", async (c) => c.json({ stories: await listImportant(c.env.DB, 50) }));
 
 api.get("/sources", async (c) => {
   const states = await sourceStates(c.env.DB);
