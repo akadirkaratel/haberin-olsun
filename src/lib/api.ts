@@ -6,6 +6,8 @@ export interface Article {
   url: string;
   title: string;
   summary: string;
+  /** 1: başlık ve özet İngilizceden çevrildi. */
+  translated: number;
   image: string | null;
   published_at: number;
   source_count: number;
@@ -35,6 +37,7 @@ export interface Post {
 export interface Story {
   id: number;
   title: string;
+  translated: number;
   url: string;
   source_id: string;
   state: "observed" | "quiet" | "limit" | "pending" | "sent" | "failed";

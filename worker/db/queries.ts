@@ -185,6 +185,7 @@ export interface ArticleRow {
   url: string;
   title: string;
   summary: string;
+  translated: number;
   image: string | null;
   published_at: number;
   source_count: number;
@@ -199,7 +200,8 @@ export async function listArticles(
 ) {
   const { results } = await db
     .prepare(
-      `SELECT a.id, a.source_id, a.url, a.title, a.summary, a.image, a.published_at, c.source_count, c.state
+      `SELECT a.id, a.source_id, a.url, COALESCE(a.title_tr, a.title) AS title,
+         COALESCE(a.summary_tr, a.summary) AS summary, a.title_tr IS NOT NULL AS translated, a.image, a.published_at, c.source_count, c.state
        FROM articles a JOIN clusters c ON c.id = a.cluster_id
        WHERE (a.published_at, a.id) < (?1, ?2) AND a.source_id IN (SELECT value FROM json_each(?3))
        ORDER BY a.published_at DESC, a.id DESC LIMIT ?4`,
@@ -212,8 +214,10 @@ export async function listArticles(
 export async function listImportant(db: Database, limit: number) {
   const { results } = await db
     .prepare(
-      `SELECT id, title, url, source_id, source_count, state, reason, critical, decided_at
-       FROM clusters WHERE decided_at IS NOT NULL ORDER BY decided_at DESC LIMIT ?`,
+      `SELECT c.id, COALESCE(a.title_tr, c.title) AS title, a.title_tr IS NOT NULL AS translated, c.url, c.source_id,
+         c.source_count, c.state, c.reason, c.critical, c.decided_at
+       FROM clusters c LEFT JOIN articles a ON a.source_id = c.source_id AND a.key = c.url
+       WHERE c.decided_at IS NOT NULL ORDER BY c.decided_at DESC LIMIT ?`,
     )
     .bind(limit)
     .all();

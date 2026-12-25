@@ -12,7 +12,13 @@ export interface Database {
   batch<T = unknown>(statements: Statement[]): Promise<{ results: T[]; meta: { changes: number } }[]>;
 }
 
+/** Workers AI bağlantısı. */
+export interface Ai {
+  run(model: string, input: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface Env {
   DB: Database;
+  AI: Ai;
   APP_PASSWORD: string;
 }

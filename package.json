@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:worker": "npm run db:local && wrangler dev --test-scheduled",
+    "dev:worker": "npm run db:local && wrangler dev --local --test-scheduled",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "db:local": "wrangler d1 migrations apply DB --local",

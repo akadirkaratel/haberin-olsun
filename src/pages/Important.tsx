@@ -43,7 +43,7 @@ export function Important({ sources }: { sources: SourceInfo[] }) {
               </p>
               <h2 className="mt-1 text-[1.05rem] leading-snug font-semibold text-pretty">{story.title}</h2>
               <p className="mt-1 text-sm text-muted">
-                {names.get(story.source_id) ?? story.source_id}. {STATE[story.state]}.
+                {names.get(story.source_id) ?? story.source_id}{story.translated === 1 && ", İngilizceden çeviri"}. {STATE[story.state]}.
               </p>
             </a>
           </li>
