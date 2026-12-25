@@ -447,13 +447,13 @@ test("tek kullanıcılı sürümün verileri korunur", () => {
   const folder = new URL("../migrations/", import.meta.url);
   const files = readdirSync(folder).sort();
   const apply = (list: string[]) => list.forEach((file) => raw.exec(readFileSync(new URL(file, folder), "utf8")));
-  apply(files.filter((file) => file < "0004"));
+  apply(files.filter((file) => file < "0005"));
   raw.exec(`INSERT INTO settings VALUES ('app', '{"mode":"live"}');
     INSERT INTO journalists (id, name, kind, feed_url) VALUES (7, 'Ayşe', 'haber', 'https://a.test');
     INSERT INTO push_subscriptions VALUES ('https://push.test/1', 'p', 'a', 'https://app.test', 1);
     INSERT INTO clusters (id, lang, title, url, source_id, created_at, state, reason, critical, decided_at)
       VALUES (3, 'tr', 'Olay', 'https://a.test/1', 'aa', 1, 'sent', '3 kaynak', 0, 2), (4, 'tr', 'Sıradan', 'https://a.test/2', 'aa', 1, NULL, NULL, 0, NULL);`);
-  apply(files.filter((file) => file >= "0004"));
+  apply(files.filter((file) => file >= "0005"));
   const all = (sql: string) => raw.prepare(sql).all();
   expect(all("SELECT value FROM settings WHERE key = 'app:1'")).toMatchObject([{ value: '{"mode":"live"}' }]);
   expect(all("SELECT * FROM follows")).toMatchObject([{ user_id: 1, journalist_id: 7, name: "Ayşe" }]);
