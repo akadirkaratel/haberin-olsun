@@ -46,10 +46,11 @@ Kota biterse haberler özgün dilinde kalır ve kota yenilenince çevrilir. Kart
 
 ## Gazeteciler
 
-**Gazeteciler** sekmesinde **Düzenle** ile gazeteci eklenir. Yalnızca ad yazılırsa adının geçtiği haberler Google Haberler'den
+**Gazeteciler** sekmesinde **Düzenle** ile gazeteci eklenir. Yalnızca ad yazılırsa adının geçtiği haberler Bing Haberler'den
 gelir. YouTube kanalının, herkese açık Telegram kanalının ya da yazdığı sitenin adresi yazılırsa o izlenir: sitenin yazara ait RSS
-akışı varsa oradan, yoksa Google Haberler'de o siteyle sınırlı aramadan. Aynı kişi için birden çok adres eklenebilir.
-X (Twitter) ücretsiz okunamadığı için desteklenmez.
+akışı varsa oradan, yoksa yazarın sayfasındaki yazı listesinden
+(ör. gazetenin yazar sayfası). Google Haberler, Cloudflare'i engellediği için kullanılmaz. Aynı kişi için birden çok adres eklenebilir.
+X (Twitter) ücretsiz okunamaz; X profilinin adresi yazılırsa gazetecinin adının yanında profili açan bir düğme çıkar.
 Her kayıt en sık 15 dakikada bir okunur; bu haberler bildirim üretmez.
 
 ## Simge

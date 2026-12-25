@@ -2,6 +2,8 @@ import {
   addJournalist, deleteOldPosts, insertPosts, nextJournalist, saveJournalistState, type Journalist, type JournalistKind,
 } from "../db/journalists.ts";
 import type { Env } from "../env.ts";
+import { parseAuthorPage } from "./author-page.ts";
+import { newsSearchUrl, parseBing } from "./bing.ts";
 import type { FeedItem } from "./parse.ts";
 import { isFeed, readFeed, request, type FeedResult, type FeedState } from "./read.ts";
 import { parseTelegram } from "./telegram.ts";
@@ -13,14 +15,6 @@ const RECHECK_MINUTES = 15;
 
 /** Kullanıcıya gösterilecek hata. */
 export class FollowError extends Error {}
-
-/** Adının geçtiği son bir haftanın haberleri; site verilirse yalnızca oradakiler. */
-export function newsFeedUrl(name: string, site?: string): string {
-  const query = new URLSearchParams({
-    q: `"${name.replaceAll('"', "")}"${site ? ` site:${site}` : ""} when:7d`, hl: "tr", gl: "TR", ceid: "TR:tr",
-  });
-  return `https://news.google.com/rss/search?${query}`;
-}
 
 const isYouTube = (url: URL) => /^(www\.|m\.)?youtube\.com$/.test(url.hostname);
 const withoutSlash = (path: string) => path.replace(/\/+$/, "");
@@ -40,10 +34,14 @@ export function discoverFeed(html: string, page: URL): string | null {
   return null;
 }
 
-const read = (kind: JournalistKind, url: string, state?: FeedState) =>
-  kind === "telegram" ? readFeed(url, state, parseTelegram) : readFeed(url, state);
+function read({ name, kind, feed_url: url }: Pick<Journalist, "name" | "kind" | "feed_url">, state?: FeedState): Promise<FeedResult> {
+  if (kind === "haber") return readFeed(newsSearchUrl(name), state, parseBing);
+  if (kind === "yazi") return readFeed(url, state, (html) => parseAuthorPage(html, new URL(url)));
+  if (kind === "telegram") return readFeed(url, state, parseTelegram);
+  return readFeed(url, state);
+}
 
-async function resolve(name: string, address: string): Promise<{ kind: JournalistKind; url: string }> {
+async function resolve(address: string): Promise<{ kind: JournalistKind; url: string }> {
   const text = /^https?:\/\//i.test(address) ? address : `https://${address}`;
   if (!URL.canParse(text)) throw new FollowError("Adres geçersiz");
   const page = new URL(text);
@@ -51,6 +49,11 @@ async function resolve(name: string, address: string): Promise<{ kind: Journalis
     const channel = /^\/(?:s\/)?(\w{4,})/.exec(page.pathname)?.[1];
     if (!channel) throw new FollowError("Telegram kanalının adresi geçersiz");
     return { kind: "telegram", url: `https://t.me/s/${channel}` };
+  }
+  if (/^(www\.|mobile\.)?(x|twitter)\.com$/.test(page.hostname)) {
+    const handle = /^\/@?(\w{1,15})\/?$/.exec(page.pathname)?.[1];
+    if (!handle) throw new FollowError("X profilinin adresi geçersiz");
+    return { kind: "x", url: `https://x.com/${handle}` };
   }
   const kind = isYouTube(page) ? "youtube" : "rss";
   const channel = isYouTube(page) && /^\/channel\/(UC[\w-]{22})/.exec(page.pathname)?.[1];
@@ -61,43 +64,37 @@ async function resolve(name: string, address: string): Promise<{ kind: Journalis
   if (!response?.ok) throw new FollowError(`Adres açılamadı${response ? ` (HTTP ${response.status})` : ""}`);
   const body = await response.text();
   if (isFeed(body)) return { kind, url: page.toString() };
-  const feed = discoverFeed(body, new URL(response.url || page));
+  const final = new URL(response.url || page);
+  const feed = discoverFeed(body, final);
   if (feed) return { kind, url: feed };
   if (kind === "youtube") throw new FollowError("Bu adreste bir YouTube kanalı bulunamadı");
-  // Kendi akışı olmayan sitelerdeki yazıları Google Haberler'den bulunur.
-  return { kind: "yazi", url: newsFeedUrl(name, page.hostname.replace(/^www\./, "")) };
+  if (parseAuthorPage(body, final)) return { kind: "yazi", url: final.toString() };
+  throw new FollowError("Bu sayfada izlenebilecek bir yazı listesi bulunamadı. Yazarın kendi sayfasının adresini dene ya da adresi boş bırak.");
 }
 
-async function store(env: Env, journalist: Pick<Journalist, "id" | "kind">, items: FeedItem[], now: number) {
+async function store(env: Env, id: number, items: FeedItem[], now: number) {
   const oldest = now - KEEP_DAYS * DAY;
   const posts = items
     .filter((item) => (item.publishedAt ?? now) >= oldest)
-    .map((item) => {
-      const publishedAt = Math.min(item.publishedAt ?? now, now);
-      if (journalist.kind !== "haber" && journalist.kind !== "yazi") return { ...item, publishedAt };
-      // Google Haberler başlığın sonuna yayının adını ekler, özete de başlığı yeniden yazar.
-      const suffix = ` - ${item.publisher}`;
-      const title = item.publisher && item.title.endsWith(suffix) ? item.title.slice(0, -suffix.length) : item.title;
-      return { ...item, title, summary: "", publishedAt };
-    });
-  if (posts.length > 0) await insertPosts(env.DB, journalist.id, posts);
+    .map((item) => ({ ...item, publishedAt: Math.min(item.publishedAt ?? now, now) }));
+  if (posts.length > 0) await insertPosts(env.DB, id, posts);
 }
 
 /** Gazeteci ekler ve haberlerini hemen okur. Adres verilmezse adının geçtiği haberler izlenir. */
 export async function follow(env: Env, name: string, address: string, now: number) {
-  const { kind, url } = address ? await resolve(name, address) : { kind: "haber" as const, url: newsFeedUrl(name) };
+  const { kind, url } = address ? await resolve(address) : { kind: "haber" as const, url: `haber:${name}` };
   let result: FeedResult | null = null;
   let failure: string | null = null;
-  try {
-    result = await read(kind, url);
+  if (kind !== "x") try {
+    result = await read({ name, kind, feed_url: url });
   } catch (error) {
     failure = error instanceof Error ? error.message : String(error);
-    // Google ve YouTube akışları ara sıra yanıt vermez; adres doğru olduğundan sonra yeniden denenir.
-    if (kind === "rss" || kind === "telegram") throw new FollowError(`Akış okunamadı (${failure})`);
+    // Bing ve YouTube akışları ara sıra yanıt vermez; adres doğru olduğundan sonra yeniden denenir.
+    if (kind !== "haber" && kind !== "youtube") throw new FollowError(`Akış okunamadı (${failure})`);
   }
   const id = await addJournalist(env.DB, name, kind, url);
   if (id === null) throw new FollowError("Bu gazeteci ya da adres zaten ekli");
-  if (result?.items) await store(env, { id, kind }, result.items, now);
+  if (result?.items) await store(env, id, result.items, now);
   await saveJournalistState(env.DB, id, now, result, failure);
 }
 
@@ -106,8 +103,8 @@ export async function runJournalists(env: Env, now: number) {
   const journalist = await nextJournalist(env.DB, now - RECHECK_MINUTES * MINUTE);
   if (!journalist) return;
   try {
-    const result = await read(journalist.kind, journalist.feed_url, journalist);
-    if (result.items) await store(env, journalist, result.items, now);
+    const result = await read(journalist, journalist);
+    if (result.items) await store(env, journalist.id, result.items, now);
     await saveJournalistState(env.DB, journalist.id, now, result, null);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

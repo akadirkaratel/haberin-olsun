@@ -5,8 +5,14 @@ import { Crescent } from "../components/Crescent.tsx";
 import { api, type Journalist, type Post } from "../lib/api.ts";
 import { ago } from "../lib/time.ts";
 
-const KIND: Record<Journalist["kind"], string> = { haber: "Adının geçtiği haberler", yazi: "Yazıları", youtube: "YouTube", telegram: "Telegram", rss: "Yazıları" };
+const KIND: Record<Journalist["kind"], string> = { x: "X profili", haber: "Adının geçtiği haberler", yazi: "Yazıları", youtube: "YouTube", telegram: "Telegram", rss: "Yazıları" };
 const INPUT = "rounded-full border border-line bg-raised px-5 py-3 text-base";
+
+const XLogo = () => (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-4">
+    <path d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.66l-5.21-6.82-5.97 6.82H1.68l7.73-8.84L1.25 2.25h6.83l4.71 6.23zm-1.16 17.52h1.83L7.08 4.13H5.12z" />
+  </svg>
+);
 
 interface Page {
   posts: Post[];
@@ -108,10 +114,10 @@ function Editor({ journalists, onChange }: { journalists: Journalist[]; onChange
         <label htmlFor="journalist" className="text-sm font-medium">Gazetecinin adı ve soyadı</label>
         <input id="journalist" required minLength={3} maxLength={80} autoComplete="off" value={name}
           onChange={(event) => setName(event.target.value)} className={INPUT} />
-        <label htmlFor="address" className="text-sm font-medium">YouTube, Telegram veya site adresi (isteğe bağlı)</label>
+        <label htmlFor="address" className="text-sm font-medium">YouTube, Telegram, X veya site adresi (isteğe bağlı)</label>
         <input id="address" inputMode="url" autoCapitalize="none" autoComplete="off" value={address}
           onChange={(event) => setAddress(event.target.value)} aria-describedby="address-help" className={INPUT} />
-        <p id="address-help" className="text-sm text-muted">Boş bırakırsan adının geçtiği haberler gelir.</p>
+        <p id="address-help" className="text-sm text-muted">Boş bırakırsan adının geçtiği haberler gelir. X adresi, adının yanına profilini açan bir düğme ekler.</p>
         {error && <p role="alert" className="text-sm text-accent">{error}</p>}
         <button disabled={busy} className="crescent-button">{busy ? "Bekle" : "Gazeteci ekle"}</button>
       </form>
@@ -122,9 +128,9 @@ function Editor({ journalists, onChange }: { journalists: Journalist[]; onChange
               <div className="min-w-0 text-sm">
                 <p className="font-semibold">{journalist.name}</p>
                 <p className={journalist.last_error ? "text-accent" : "text-muted"}>
-                  {KIND[journalist.kind]}, {journalist.last_error
-                    ? `okunamadı: ${journalist.last_error}`
-                    : journalist.last_success_at ? ago(journalist.last_success_at) : "henüz okunmadı"}
+                  {KIND[journalist.kind]}{journalist.kind !== "x" && (journalist.last_error
+                    ? `, okunamadı: ${journalist.last_error}`
+                    : `, ${journalist.last_success_at ? ago(journalist.last_success_at) : "henüz okunmadı"}`)}
                 </p>
               </div>
               <button
@@ -192,6 +198,7 @@ export function Journalists() {
   }
 
   const names = [...new Set(journalists?.map((j) => j.name))];
+  const profiles = new Map(journalists?.flatMap((j) => (j.profile ? [[j.name, j.profile] as const] : [])));
   const none = journalists?.length === 0;
 
   return (
@@ -205,19 +212,26 @@ export function Journalists() {
       </PageHeader>
       {journalists && <ReadyList onChange={changed} />}
       {journalists && (editing || none) && <Editor journalists={journalists} onChange={changed} />}
-      {names.length > 1 && (
+      {(names.length > 1 || profiles.size > 0) && (
         <div className="carpet-divider sticky top-0 z-10 bg-page">
           <div className="flex gap-4 overflow-x-auto px-4">
             {["", ...names].map((option) => (
-              <button
-                key={option}
-                aria-pressed={name === option}
-                onClick={() => setName(option)}
-                className={`flex shrink-0 items-center gap-1.5 py-3 text-sm font-medium ${name === option ? "" : "text-muted"}`}
-              >
-                <Crescent className={`size-3.5 ${name === option ? "text-accent" : "opacity-35"}`} />
-                {option || "Tümü"}
-              </button>
+              <div key={option} className="flex shrink-0 items-center">
+                <button
+                  aria-pressed={name === option}
+                  onClick={() => setName(option)}
+                  className={`flex shrink-0 items-center gap-1.5 py-3 text-sm font-medium ${name === option ? "" : "text-muted"}`}
+                >
+                  <Crescent className={`size-3.5 ${name === option ? "text-accent" : "opacity-35"}`} />
+                  {option || "Tümü"}
+                </button>
+                {profiles.has(option) && (
+                  <a href={profiles.get(option)} target="_blank" rel="noopener noreferrer" aria-label={`${option}: X profilini aç`}
+                    className="grid size-11 place-items-center">
+                    <XLogo />
+                  </a>
+                )}
+              </div>
             ))}
           </div>
         </div>

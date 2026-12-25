@@ -28,7 +28,7 @@ function decode(text: string): string {
 }
 
 /** Etiketin ham içeriği. Tam XML ayrıştırması yerine arama yapar: işlemci süresi 10 ms ile sınırlı. */
-function tag(block: string, name: string): string {
+export function tag(block: string, name: string): string {
   let from = 0;
   for (;;) {
     const start = block.indexOf(`<${name}`, from);

@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setSetting } from "../worker/db/queries.ts";
 import type { Database, Env, Statement } from "../worker/env.ts";
 import { runMinute } from "../worker/feeds/fetch.ts";
-import { discoverFeed, newsFeedUrl, runJournalists } from "../worker/feeds/journalists.ts";
+import { parseAuthorPage } from "../worker/feeds/author-page.ts";
+import { newsSearchUrl } from "../worker/feeds/bing.ts";
+import { discoverFeed, runJournalists } from "../worker/feeds/journalists.ts";
 import { SOURCES, sourcesForMinute } from "../worker/feeds/sources.ts";
 import { api } from "../worker/routes/api.ts";
 import { runTranslations } from "../worker/translate.ts";
@@ -258,24 +260,32 @@ test("sıradaki haberler tablo taranmadan bulunur", () => {
 
 type Journalists = { journalists: { id: number; kind: string; last_error: string | null }[] };
 type Posts = { posts: { title: string; name: string; publisher: string | null; image: string | null }[] };
-const googleItem = (title: string, at: number) =>
-  `<rss><channel><item><title>${title} - Örnek Gazete</title><link>https://news.google.com/rss/articles/${at}?oc=5</link>
-   <pubDate>${new Date(at).toUTCString()}</pubDate><description>&lt;a href="x"&gt;${title}&lt;/a&gt;</description>
-   <source url="https://ornek.test">Örnek Gazete</source></item></channel></rss>`;
+const bingItem = (title: string, at: number) =>
+  `<rss><channel><item><title>${title}</title>
+   <link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;tid=${Math.random()}&amp;url=https%3a%2f%2fornek.test%2f${at}&amp;c=1</link>
+   <description>&#214;zet</description><pubDate>${new Date(at).toUTCString()}</pubDate><News:Source>Örnek Gazete</News:Source>
+   <News:Image>http://www.bing.com/th?id=A&amp;pid=News</News:Image></item></channel></rss>`;
 
 test("adıyla eklenen gazetecinin haberleri gelir, 15 dakikada bir yenilenir, çıkarınca silinir", async () => {
   const request = await client();
-  const url = newsFeedUrl("Ayşe Örnek");
-  expect(new URL(url).searchParams.get("q")).toBe('"Ayşe Örnek" when:7d');
+  const url = newsSearchUrl("Ayşe Örnek");
+  expect(new URL(url).searchParams.get("q")).toBe('"Ayşe Örnek"');
   const now = Date.now();
-  feeds[url] = googleItem("İlk haber", now - MINUTE);
+  feeds[url] = bingItem("İlk haber", now - MINUTE);
   const added = (await (await request("/journalists", "POST", { name: " Ayşe  Örnek " })).json()) as Journalists;
   expect(added.journalists).toMatchObject([{ kind: "haber", last_error: null }]);
   const titles = async () => ((await (await request("/posts?name=Ay%C5%9Fe%20%C3%96rnek")).json()) as Posts).posts;
   expect(await titles()).toMatchObject([{ title: "İlk haber", name: "Ayşe Örnek", publisher: "Örnek Gazete" }]);
+  expect(await titles()).toMatchObject([
+    { url: `https://ornek.test/${now - MINUTE}`, summary: "Özet", image: "https://www.bing.com/th?id=A&pid=News&w=240&h=240&c=14" },
+  ]);
+  feeds[url] = bingItem("İlk haber", now - MINUTE); // Yönlendirme adresi değişse de aynı haber
+  env.DB.raw.exec("UPDATE journalists SET last_checked_at = NULL");
+  await runJournalists(env, now);
+  expect(await titles()).toHaveLength(1);
   expect((await request("/journalists", "POST", { name: "Ayşe Örnek" })).status).toBe(400);
 
-  feeds[url] = googleItem("İkinci haber", now);
+  feeds[url] = bingItem("İkinci haber", now);
   await runJournalists(env, now + 5 * MINUTE);
   expect(await titles()).toHaveLength(1);
   await runJournalists(env, now + 16 * MINUTE);
@@ -304,7 +314,7 @@ test("YouTube kanalı sayfasından bulunur, yanıt vermezse sonra yeniden deneni
   expect(posts).toMatchObject([{ title: "Yayın", image: "https://i.ytimg.com/1.jpg" }]);
 });
 
-test("Telegram kanalı okunur, akışı olmayan site Google Haberler'de aranır", async () => {
+test("Telegram kanalı okunur, akışı olmayan yazar sayfasındaki liste izlenir", async () => {
   const request = await client();
   const at = new Date(Date.now() - MINUTE).toISOString();
   feeds["https://t.me/s/ornekkanal"] = `<div class="tgme_widget_message" data-post="ornekkanal/7">
@@ -323,8 +333,25 @@ test("Telegram kanalı okunur, akışı olmayan site Google Haberler'de aranır"
   expect(await add("Can Örnek", "https://t.me/yokkanal1")).toMatchObject({ error: expect.stringContaining("Akış okunamadı") });
 
   feeds["https://www.ornek.test/yazar/can"] = "<html></html>";
-  feeds[newsFeedUrl("Can Örnek", "ornek.test")] = googleItem("Köşe yazısı", Date.now() - MINUTE);
+  expect(await add("Can Örnek", "https://www.ornek.test/yazar/can")).toMatchObject({ error: expect.stringContaining("yazı listesi") });
+  const day = new Date(Date.now() - 3 * 1440 * MINUTE).toISOString().slice(0, 10).split("-").reverse().join(".");
+  feeds["https://www.ornek.test/yazar/can"] = `<a href="/yazar/can/kose-yazisi-12"><b>Köşe yazısı</b><i>${day}</i></a>`;
   expect(await add("Can Örnek", "https://www.ornek.test/yazar/can")).toMatchObject({ journalists: [{}, { kind: "yazi", last_error: null }] });
+  const page = (await (await request("/posts")).json()) as Posts;
+  expect(page.posts.map((p) => p.title)).toEqual(["İlk satır", "Köşe yazısı"]);
+});
+
+test("X profili yalnızca düğme olur, okunmaya çalışılmaz", async () => {
+  const request = await client();
+  const add = async (address: string) => (await request("/journalists", "POST", { name: "Can Örnek", address })).json();
+  expect(await add("https://twitter.com/can_ornek?lang=tr")).toMatchObject({
+    journalists: [{ kind: "x", profile: "https://x.com/can_ornek", last_error: null }],
+  });
+  expect(await add("x.com/can_ornek")).toMatchObject({ error: expect.stringContaining("zaten ekli") });
+  expect(await add("https://x.com/can_ornek/status/1")).toMatchObject({ error: "X profilinin adresi geçersiz" });
+
+  await runJournalists(env, Date.now() + 60 * MINUTE);
+  expect(await (await request("/journalists")).json()).toMatchObject({ journalists: [{ last_error: null }] });
 });
 
 test("yazar sayfasında tüm sitenin akışı kabul edilmez", () => {
@@ -333,4 +360,29 @@ test("yazar sayfasında tüm sitenin akışı kabul edilmez", () => {
   expect(discoverFeed(link("/feed/") + link("/yazar/ayse/feed/"), page)).toBe("https://gazete.test/yazar/ayse/feed/");
   expect(discoverFeed(link("/feed/"), page)).toBeNull();
   expect(discoverFeed(link("/comments/feed/") + link("/feed/"), new URL("https://ayse.test/"))).toBe("https://ayse.test/feed/");
+});
+
+test("yazar sayfası: başlık, tarih ve özet bağlantının içinden bulunur", () => {
+  const now = Date.parse("2026-12-25T18:00:00Z");
+  const items = parseAuthorPage(`
+    <a href="/yazarlar/ayse/2026-12-25/dogrular-ve-yanlislar"><span>Köşe Yazıları</span><span>Aralık 25, 2026</span><h3>Doğrular ve yanlışlar</h3></a>
+    <a href="https://gazete.test/yazarlar/ayse/5-8-milyar-odeyen-belediye-99"><!-- Baş --><div>&#x35;,8 milyar ödeyen belediye</div>
+      <div>Bu özet, listede başlığın altında görünen ve kırk harften uzun olan metindir.</div><span>20.12.2026</span></a>
+    <a href="/yazarlar/ayse/tarihsiz-yazi">Tarihsiz yazı</a>
+    <a href="/yazarlar/mehmet/baska-yazar">Başka yazar 20.12.2026</a>
+    <a href="https://baska.test/yazarlar/ayse/baska-site">Başka site<i>20.12.2026</i></a>`, new URL("https://gazete.test/yazarlar/ayse"), now);
+  expect(items).toMatchObject([
+    { title: "Doğrular ve yanlışlar", publishedAt: now, summary: "" },
+    { title: "5,8 milyar ödeyen belediye", publishedAt: Date.parse("2026-12-20T09:00:00Z"), summary: expect.stringContaining("Bu özet") },
+  ]);
+  expect(parseAuthorPage("<a href='/'>x</a>", new URL("https://gazete.test/"))).toBeNull();
+});
+
+test("Google ile eklenmiş kayıtlar yeni aramaya taşınır", () => {
+  env.DB.raw.exec(`INSERT INTO journalists (name, kind, feed_url, last_error, last_checked_at) VALUES
+    ('Ayşe Örnek', 'haber', 'https://news.google.com/a', 'HTTP 503', 5), ('Ayşe Örnek', 'yazi', 'https://news.google.com/b', 'HTTP 503', 5)`);
+  env.DB.raw.exec(readFileSync(new URL("../migrations/0004_news_search.sql", import.meta.url), "utf8"));
+  expect(env.DB.raw.prepare("SELECT kind, feed_url, last_error, last_checked_at FROM journalists").all()).toEqual([
+    { kind: "haber", feed_url: "haber:Ayşe Örnek", last_error: null, last_checked_at: null },
+  ]);
 });

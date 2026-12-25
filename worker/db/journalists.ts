@@ -2,7 +2,8 @@ import type { Database } from "../env.ts";
 import type { FeedItem } from "../feeds/parse.ts";
 import type { FeedState } from "../feeds/read.ts";
 
-export type JournalistKind = "haber" | "yazi" | "youtube" | "telegram" | "rss";
+/** x: yalnızca profil düğmesi olarak görünür, akışı okunmaz. */
+export type JournalistKind = "x" | "haber" | "yazi" | "youtube" | "telegram" | "rss";
 
 export interface Journalist extends FeedState {
   id: number;
@@ -15,8 +16,11 @@ export interface Journalist extends FeedState {
 
 export async function listJournalists(db: Database) {
   const { results } = await db
-    .prepare("SELECT id, name, kind, last_success_at, last_error FROM journalists ORDER BY id")
-    .all<Pick<Journalist, "id" | "name" | "kind" | "last_success_at" | "last_error">>();
+    .prepare(
+      `SELECT id, name, kind, last_success_at, last_error, CASE kind WHEN 'x' THEN feed_url END AS profile
+       FROM journalists ORDER BY id`,
+    )
+    .all<Pick<Journalist, "id" | "name" | "kind" | "last_success_at" | "last_error"> & { profile: string | null }>();
   return results.sort((a, b) => a.name.localeCompare(b.name, "tr")); // SQLite Türkçe harfleri sona atar.
 }
 
@@ -40,7 +44,7 @@ export async function removeJournalist(db: Database, id: number) {
 export async function nextJournalist(db: Database, checkedBefore: number) {
   return db
     .prepare(
-      `SELECT * FROM journalists WHERE last_checked_at IS NULL OR last_checked_at <= ?
+      `SELECT * FROM journalists WHERE kind <> 'x' AND (last_checked_at IS NULL OR last_checked_at <= ?)
        ORDER BY last_checked_at LIMIT 1`,
     )
     .bind(checkedBefore)
