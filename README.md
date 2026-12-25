@@ -44,6 +44,14 @@ Yabancı kaynakların başlık ve özetleri Cloudflare Workers AI ile Türkçeye
 ücretsiz planın günlük 10.000 nöronluk kotası kullanılır. Yeni haber kısa süre İngilizce görünebilir, çeviri iki dakikada bir çalışır.
 Kota biterse haberler özgün dilinde kalır ve kota yenilenince çevrilir. Karta dokununca açılan sayfa kaynağın kendi dilindedir.
 
+## Gazeteciler
+
+**Gazeteciler** sekmesinde **Düzenle** ile gazeteci eklenir. Yalnızca ad yazılırsa adının geçtiği haberler Google Haberler'den
+gelir. YouTube kanalının, herkese açık Telegram kanalının ya da yazdığı sitenin adresi yazılırsa o izlenir: sitenin yazara ait RSS
+akışı varsa oradan, yoksa Google Haberler'de o siteyle sınırlı aramadan. Aynı kişi için birden çok adres eklenebilir.
+X (Twitter) ücretsiz okunamadığı için desteklenmez.
+Her kayıt en sık 15 dakikada bir okunur; bu haberler bildirim üretmez.
+
 ## Simge
 
 Mustafa Kemal'in 1922 tarihli kalpaklı portresi, Agence Meurisse, Bibliothèque nationale de France

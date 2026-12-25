@@ -14,6 +14,26 @@ export interface Article {
   state: string | null;
 }
 
+export interface Journalist {
+  id: number;
+  name: string;
+  kind: "haber" | "yazi" | "youtube" | "telegram" | "rss";
+  last_success_at: number | null;
+  last_error: string | null;
+}
+
+export interface Post {
+  id: number;
+  url: string;
+  title: string;
+  summary: string;
+  image: string | null;
+  publisher: string | null;
+  published_at: number;
+  name: string;
+  kind: Journalist["kind"];
+}
+
 export interface Story {
   id: number;
   title: string;

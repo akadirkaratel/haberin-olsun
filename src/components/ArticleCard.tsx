@@ -2,7 +2,9 @@ import type { Article } from "../lib/api.ts";
 import { Crescent } from "./Crescent.tsx";
 import { ago } from "../lib/time.ts";
 
-export function ArticleCard({ article, source }: { article: Article; source: string }) {
+type Card = Pick<Article, "url" | "title" | "summary" | "image" | "published_at"> & { source_count?: number; translated?: number };
+
+export function ArticleCard({ article, source }: { article: Card; source: string }) {
   return (
     <li className="carpet-divider">
       <a href={article.url} target="_blank" rel="noopener noreferrer" className="flex gap-4 px-4 py-4 active:bg-raised">
@@ -10,7 +12,7 @@ export function ArticleCard({ article, source }: { article: Article; source: str
           <p className="text-xs text-muted">
             <span className="font-semibold text-ink">{source}</span>, {ago(article.published_at)}
             {article.translated === 1 && ", İngilizceden çeviri"}
-            {article.source_count > 1 && 
+            {(article.source_count ?? 1) > 1 && 
               <span className="ml-2 inline-flex items-center gap-1 align-bottom font-semibold text-accent">
                 <Crescent className="size-3" />{article.source_count} kaynakta
               </span>

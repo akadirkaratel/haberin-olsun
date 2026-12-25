@@ -41,7 +41,7 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") event.respondWith(networkFirst(request, "/"));
   else if (url.pathname.startsWith("/assets/")) event.respondWith(cacheFirst(request));
   // Çevrimdışı okuma için yalnızca ilk sayfalar saklanır.
-  else if (/^\/api\/(articles|important|sources)$/.test(url.pathname) && !url.searchParams.has("before")) {
+  else if (/^\/api\/(articles|important|sources|journalists|posts)$/.test(url.pathname) && !url.searchParams.has("before")) {
     event.respondWith(networkFirst(request, request.url));
   }
 });
