@@ -28,7 +28,7 @@ npx wrangler secret put APP_PASSWORD
 
 ## Yerel geliştirme
 
-`.dev.vars.example` dosyasını `.dev.vars` adıyla kopyala. İki ayrı terminalde `npm run dev:worker` ve
+`.dev.vars.example` dosyasını `.dev.vars` adıyla kopyala. İki ayrı terminalde `npm run build && npm run dev:worker` ve
 `npm run dev` çalıştır. Zamanlanmış görevi elle tetiklemek için `http://localhost:8787/cdn-cgi/local/scheduled` adresini aç.
 Testler: `npm test`.
 
