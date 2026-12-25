@@ -60,7 +60,17 @@ self.addEventListener("push", (event) => {
   );
 });
 
+async function showImportant() {
+  const [open] = await self.clients.matchAll({ type: "window" });
+  if (!open) return self.clients.openWindow("/#onemli");
+  open.postMessage("onemli");
+  return open.focus();
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(self.clients.openWindow(event.notification.data?.url ?? "/"));
+  const url = event.notification.data?.url ?? "/";
+  // iPhone'da başka sitenin adresi bildirimden güvenilir biçimde açılmıyor; haber Önemli sekmesinde gösterilir.
+  const inApp = /iPhone|iPad/.test(self.navigator.userAgent) && new URL(url, location.origin).origin !== location.origin;
+  event.waitUntil(inApp ? showImportant() : self.clients.openWindow(url));
 });

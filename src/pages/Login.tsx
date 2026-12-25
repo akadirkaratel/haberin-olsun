@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../lib/api.ts";
+import { needsHomeScreen } from "../lib/push.ts";
 
 export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
   const [password, setPassword] = useState("");
@@ -25,6 +26,15 @@ export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
         <img src="/icons/icon-192.png" alt="" className="size-32 rounded-full" />
       </div>
       <h1 className="text-3xl font-bold tracking-tight">Haberin Olsun</h1>
+      {needsHomeScreen && (
+        <div className="mt-6 grid gap-2 text-sm">
+          <p className="font-semibold">Önce ana ekrana ekle</p>
+          <p className="text-muted">
+            Safari'de Paylaş düğmesine (görünmüyorsa önce ••• düğmesine), sonra Ana Ekrana Ekle'ye dokun. Uygulamayı ana ekrandaki simgesinden açıp orada
+            giriş yap; iPhone'da bildirimler yalnızca öyle gelir.
+          </p>
+        </div>
+      )}
       <form onSubmit={submit} className="mt-8 grid gap-3">
         <label htmlFor="password" className="text-sm font-medium">Parola</label>
         <input

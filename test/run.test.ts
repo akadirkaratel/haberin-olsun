@@ -45,10 +45,10 @@ let pushes: string[];
 let calls = 0;
 let ai: ReturnType<typeof vi.fn<Env["AI"]["run"]>>;
 
-async function phone() {
+async function phone(name = "telefon") {
   const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const p256dh = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url");
-  return { endpoint: "https://push.test/telefon", keys: { p256dh, auth: Buffer.alloc(16, 7).toString("base64url") } };
+  return { endpoint: `https://push.test/${name}`, keys: { p256dh, auth: Buffer.alloc(16, 7).toString("base64url") } };
 }
 
 beforeEach(() => {
@@ -78,16 +78,19 @@ const rss = (items: [string, number][], site: string) =>
 async function round(from: number) {
   for (let i = 0; i < 4; i++) await runMinute(env, from + i * MINUTE);
 }
+const decisions = (user = 1) =>
+  env.DB.raw.prepare("SELECT * FROM decisions WHERE user_id = ?").all(user) as Record<string, unknown>[];
 const clusters = () => env.DB.raw.prepare("SELECT * FROM clusters").all() as Record<string, unknown>[];
 
-async function client() {
+async function client(password = "dogru-parola") {
   const call = (path: string, method = "GET", body?: unknown, cookie = "") =>
     api.request(`https://app.test/api${path}`, {
       method,
       headers: { cookie, origin: "https://app.test", "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     }, env);
-  const response = await call("/login", "POST", { password: "dogru-parola" });
+  const response = await call("/login", "POST", { password });
+  expect(response.status).toBe(200);
   const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
   return (path: string, method?: string, body?: unknown) => call(path, method, body, cookie);
 }
@@ -98,7 +101,7 @@ test("dört dakikada her kaynak bir kez okunur", () => {
 });
 
 test("üç kaynaktaki olay bir kez bildirilir", async () => {
-  await setSetting(env.DB, "app", JSON.stringify({ mode: "live" }));
+  await setSetting(env.DB, "app:1", JSON.stringify({ mode: "live" }));
   const request = await client();
   expect((await request("/push/subscribe", "POST", await phone())).status).toBe(200);
   feeds = {
@@ -112,21 +115,22 @@ test("üç kaynaktaki olay bir kez bildirilir", async () => {
   await round(START + 4 * MINUTE);
   await round(START + 8 * MINUTE);
   expect(pushes).toHaveLength(1);
-  expect(clusters().filter((c) => c.state === "sent")).toHaveLength(1);
+  expect(decisions()).toMatchObject([{ state: "sent" }]);
 
   const { articles } = await (await request("/articles?section=turkiye")).json() as { articles: { source_count: number }[] };
   expect(articles.map((a) => a.source_count).sort()).toEqual([1, 3, 3, 3]);
 });
 
 test("eski haber bildirim üretmez", async () => {
-  await setSetting(env.DB, "app", JSON.stringify({ mode: "live" }));
+  await setSetting(env.DB, "app:1", JSON.stringify({ mode: "live" }));
   feeds = { aa: rss([["Van'da 6,1 büyüklüğünde deprem", START - 5 * 60 * MINUTE]], "aa") };
   await round(START);
-  expect(clusters()).toMatchObject([{ state: null }]);
+  expect(clusters()).toHaveLength(1);
+  expect(decisions()).toHaveLength(0);
 });
 
 test("ulaşmayan bildirim üç kez denenir, ölü kayıt silinir", async () => {
-  await setSetting(env.DB, "app", JSON.stringify({ mode: "live" }));
+  await setSetting(env.DB, "app:1", JSON.stringify({ mode: "live" }));
   const request = await client();
   await request("/push/subscribe", "POST", await phone());
   feeds = { aa: rss([["Van'da 6,1 büyüklüğünde deprem", START]], "aa") };
@@ -134,7 +138,7 @@ test("ulaşmayan bildirim üç kez denenir, ölü kayıt silinir", async () => {
   await round(START);
   await round(START + 4 * MINUTE);
   expect(pushes).toHaveLength(3);
-  expect(clusters()[0]!.state).toBe("failed");
+  expect(decisions()[0]!.state).toBe("failed");
 
   pushStatus = 410;
   expect((await request("/push/test", "POST")).status).toBe(502);
@@ -165,7 +169,7 @@ test("bozuk kaynak diğerini durdurmaz ve düzelince temizlenir", async () => {
 
 test("parolasız erişim yok, çok denemede kilitlenir", async () => {
   const anonymous = (path: string, init?: RequestInit) => api.request(`https://app.test/api${path}`, init, env);
-  for (const path of ["/articles", "/settings", "/push/key", "/sources", "/important", "/journalists", "/posts", "/yok"]) {
+  for (const path of ["/articles", "/settings", "/push/key", "/sources", "/important", "/journalists", "/posts", "/me", "/people", "/yok"]) {
     expect((await anonymous(path)).status).toBe(401);
   }
   const attempt = (password: string) =>
@@ -238,7 +242,7 @@ test("hizmet kapalıyken deneme hakkı yanmaz, bozuk yanıt beş kez denenir", a
 });
 
 test("yabancı olayın bildirimi beklemeden çevrilir, çeviri yoksa özgün başlıkla gider", async () => {
-  await setSetting(env.DB, "app", JSON.stringify({ mode: "live", quietEnabled: false }));
+  await setSetting(env.DB, "app:1", JSON.stringify({ mode: "live", quietEnabled: false }));
   await (await client())("/push/subscribe", "POST", await phone());
   ai.mockImplementation(turkish);
   feeds = { bbc: rss([["Magnitude 7.1 earthquake hits Japan", START]], "bbc") };
@@ -362,6 +366,128 @@ test("yazar sayfasında tüm sitenin akışı kabul edilmez", () => {
   expect(discoverFeed(link("/comments/feed/") + link("/feed/"), new URL("https://ayse.test/"))).toBe("https://ayse.test/feed/");
 });
 
+type People = { people: { id: number; name: string }[]; password: string };
+const invite = async (owner: Awaited<ReturnType<typeof client>>, name = "Arkadaş") =>
+  (await (await owner("/people", "POST", { name })).json()) as People;
+const status = async (password: string) => (await api.request("https://app.test/api/login", {
+  method: "POST", body: JSON.stringify({ password }), headers: { "content-type": "application/json" },
+}, env)).status;
+
+test("eklenen kişi kendi parolasıyla girer, kişileri yönetemez", async () => {
+  const owner = await client();
+  const { password } = await invite(owner);
+  expect(password).toMatch(/^[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/);
+  expect(JSON.stringify(env.DB.raw.prepare("SELECT * FROM users").all())).not.toContain(password);
+  const friend = await client(` ${password.toUpperCase().replaceAll("-", " ")} `);
+  expect(await (await owner("/me")).json()).toEqual({ owner: true });
+  expect(await (await friend("/me")).json()).toEqual({ owner: false });
+  expect((await friend("/people")).status).toBe(403);
+  expect((await friend("/people", "POST", { name: "Başkası" })).status).toBe(403);
+  expect((await friend("/people/2", "DELETE")).status).toBe(403);
+  expect((await friend("/people/2/password", "POST")).status).toBe(403);
+});
+
+test("kişinin çerezi başka kişiye çevrilemez", async () => {
+  const { password } = await invite(await client());
+  const response = await api.request("https://app.test/api/login", {
+    method: "POST", body: JSON.stringify({ password }), headers: { "content-type": "application/json" },
+  }, env);
+  const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
+  const me = async (value: string) => (await api.request("https://app.test/api/me", { headers: { cookie: value } }, env)).status;
+  expect(await me(cookie)).toBe(200);
+  for (const forged of [cookie.replace(/\.2$/, ""), cookie.replace(/\.2$/, ".1"), cookie.replace(/\.2$/, ".3"), cookie.replace(/\.2$/, ".")]) {
+    expect(await me(forged)).toBe(401);
+  }
+});
+
+test("yeni parola eskisini ve açık oturumu kapatır, çıkarılan kişinin kaydı kalmaz", async () => {
+  const owner = await client();
+  const first = await invite(owner);
+  const id = first.people[0]!.id;
+  const old = await client(first.password);
+  const { password } = (await (await owner(`/people/${id}/password`, "POST")).json()) as People;
+  expect((await old("/me")).status).toBe(401);
+  expect(await status(first.password)).toBe(401);
+
+  const friend = await client(password);
+  await friend("/push/subscribe", "POST", await phone());
+  await friend("/journalists", "POST", { name: "Ayşe Örnek" });
+  await owner(`/people/${id}`, "DELETE");
+  expect((await friend("/me")).status).toBe(401);
+  for (const table of ["push_subscriptions", "follows", "journalists"]) {
+    expect(env.DB.raw.prepare(`SELECT * FROM ${table}`).all()).toHaveLength(0);
+  }
+  await owner("/people/1", "DELETE");
+  expect((await owner("/me")).status).toBe(200);
+  expect((await owner("/people/1/password", "POST")).status).toBe(404);
+});
+
+test("gazeteciler kişiye özeldir, ortak akış bir kez tutulur", async () => {
+  const owner = await client();
+  const friend = await client((await invite(owner)).password);
+  feeds[newsSearchUrl("Ayşe Örnek")] = bingItem("Haber", Date.now() - MINUTE);
+  await owner("/journalists", "POST", { name: "Ayşe Örnek" });
+  const posts = async (who: typeof owner) => ((await (await who("/posts")).json()) as Posts).posts.length;
+  expect([await posts(owner), await posts(friend)]).toEqual([1, 0]);
+  const { journalists } = (await (await friend("/journalists", "POST", { name: "Ayşe Örnek" })).json()) as Journalists;
+  expect([await posts(owner), await posts(friend)]).toEqual([1, 1]);
+  expect(env.DB.raw.prepare("SELECT * FROM journalists").all()).toHaveLength(1);
+  expect((await friend("/journalists", "POST", { name: "Ayşe Örnek" })).status).toBe(400);
+  await owner(`/journalists/${journalists[0]!.id}`, "DELETE");
+  expect([await posts(owner), await posts(friend)]).toEqual([0, 1]);
+  await friend(`/journalists/${journalists[0]!.id}`, "DELETE");
+  expect(env.DB.raw.prepare("SELECT * FROM posts").all()).toHaveLength(0);
+});
+
+test("herkes kendi kurallarına göre kendi telefonunda bildirim alır", async () => {
+  const owner = await client(); // Deneme modunda.
+  const friend = await client((await invite(owner)).password);
+  await owner("/push/subscribe", "POST", await phone("sahip"));
+  await friend("/push/subscribe", "POST", await phone("arkadas"));
+  feeds = { aa: rss([["Van'da 6,1 büyüklüğünde deprem", START]], "aa") };
+  await round(START);
+  expect(pushes).toEqual(["https://push.test/arkadas"]);
+  expect([decisions(1)[0]!.state, decisions(2)[0]!.state]).toEqual(["observed", "sent"]);
+
+  await owner("/settings", "PUT", { mode: "live" });
+  await friend("/settings", "PUT", { criticalKeywords: [] });
+  feeds = { trt: rss([["Muğla'da 5,9 büyüklüğünde deprem oldu", START + 4 * MINUTE]], "trt") };
+  await round(START + 4 * MINUTE);
+  expect(pushes).toEqual(["https://push.test/arkadas", "https://push.test/sahip"]);
+  await owner("/push/test", "POST");
+  expect(pushes.at(-1)).toBe("https://push.test/sahip");
+  expect(pushes).toHaveLength(3);
+});
+
+test("geniş pencere seçen kişi, dar pencere seçeni etkilemez", async () => {
+  const owner = await client();
+  const friend = await client((await invite(owner)).password);
+  await owner("/settings", "PUT", { mode: "live", windowMinutes: 60 });
+  await friend("/settings", "PUT", { windowMinutes: 360 });
+  feeds = { aa: rss([["Van'da 6,1 büyüklüğünde deprem", START - 120 * MINUTE]], "aa") };
+  await round(START);
+  expect([decisions(1).length, decisions(2).length]).toEqual([0, 1]);
+});
+
+test("tek kullanıcılı sürümün verileri korunur", () => {
+  const raw = new DatabaseSync(":memory:");
+  const folder = new URL("../migrations/", import.meta.url);
+  const files = readdirSync(folder).sort();
+  const apply = (list: string[]) => list.forEach((file) => raw.exec(readFileSync(new URL(file, folder), "utf8")));
+  apply(files.filter((file) => file < "0005"));
+  raw.exec(`INSERT INTO settings VALUES ('app', '{"mode":"live"}');
+    INSERT INTO journalists (id, name, kind, feed_url) VALUES (7, 'Ayşe', 'haber', 'https://a.test');
+    INSERT INTO push_subscriptions VALUES ('https://push.test/1', 'p', 'a', 'https://app.test', 1);
+    INSERT INTO clusters (id, lang, title, url, source_id, created_at, state, reason, critical, decided_at)
+      VALUES (3, 'tr', 'Olay', 'https://a.test/1', 'aa', 1, 'sent', '3 kaynak', 0, 2), (4, 'tr', 'Sıradan', 'https://a.test/2', 'aa', 1, NULL, NULL, 0, NULL);`);
+  apply(files.filter((file) => file >= "0005"));
+  const all = (sql: string) => raw.prepare(sql).all();
+  expect(all("SELECT value FROM settings WHERE key = 'app:1'")).toMatchObject([{ value: '{"mode":"live"}' }]);
+  expect(all("SELECT * FROM follows")).toMatchObject([{ user_id: 1, journalist_id: 7, name: "Ayşe" }]);
+  expect(all("SELECT user_id FROM push_subscriptions")).toMatchObject([{ user_id: 1 }]);
+  expect(all("SELECT * FROM decisions")).toMatchObject([{ user_id: 1, cluster_id: 3, state: "sent", reason: "3 kaynak", decided_at: 2 }]);
+});
+
 test("yazar sayfası: başlık, tarih ve özet bağlantının içinden bulunur", () => {
   const now = Date.parse("2026-12-25T18:00:00Z");
   const items = parseAuthorPage(`
@@ -385,4 +511,16 @@ test("Google ile eklenmiş kayıtlar yeni aramaya taşınır", () => {
   expect(env.DB.raw.prepare("SELECT kind, feed_url, last_error, last_checked_at FROM journalists").all()).toEqual([
     { kind: "haber", feed_url: "haber:Ayşe Örnek", last_error: null, last_checked_at: null },
   ]);
+});
+
+test("X profili kişiye özel listede de düğme olur, okunmaz", async () => {
+  const owner = await client();
+  const friend = await client((await invite(owner)).password);
+  const profiles = async (who: typeof owner) =>
+    ((await (await who("/journalists")).json()) as { journalists: { profile: string | null }[] }).journalists.map((j) => j.profile);
+  await owner("/journalists", "POST", { name: "Ayşe Örnek", address: "x.com/ayse" });
+  expect([await profiles(owner), await profiles(friend)]).toEqual([["https://x.com/ayse"], []]);
+  await friend("/journalists", "POST", { name: "Ayşe Örnek", address: "https://x.com/ayse" });
+  await owner("/journalists/1", "DELETE");
+  expect([await profiles(owner), await profiles(friend)]).toEqual([[], ["https://x.com/ayse"]]);
 });

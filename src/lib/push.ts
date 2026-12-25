@@ -3,6 +3,11 @@ import { api } from "./api.ts";
 export const pushSupported =
   "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
+/** iPhone ve iPad'de bildirim yalnızca ana ekrandan açılan uygulamada çalışır; oturumu da Safari'ninkinden ayrıdır. */
+export const needsHomeScreen =
+  (/iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) &&
+  !matchMedia("(display-mode: standalone)").matches;
+
 function keyBytes(key: string): Uint8Array<ArrayBuffer> {
   const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(raw, (char) => char.charCodeAt(0));

@@ -26,20 +26,30 @@ export async function setSetting(db: Database, key: string, value: string): Prom
     .run();
 }
 
-export async function loadSettings(db: Database): Promise<Settings> {
-  const stored = await getSetting(db, "app");
-  return stored ? mergeSettings(JSON.parse(stored)) : DEFAULT_SETTINGS;
+const parseSettings = (stored: string | null): Settings => (stored ? mergeSettings(JSON.parse(stored)) : DEFAULT_SETTINGS);
+
+export async function loadSettings(db: Database, userId: number): Promise<Settings> {
+  return parseSettings(await getSetting(db, `app:${userId}`));
+}
+
+export async function saveSettings(db: Database, userId: number, settings: Settings): Promise<void> {
+  await setSetting(db, `app:${userId}`, JSON.stringify(settings));
+}
+
+export interface UserRules {
+  userId: number;
+  settings: Settings;
 }
 
 /** Turun başında gereken her şeyi tek çağrıda okur. */
-export async function loadRound(db: Database): Promise<{ settings: Settings; states: Map<string, SourceState> }> {
-  const [stored, states] = await db.batch<unknown>([
-    db.prepare("SELECT value FROM settings WHERE key = 'app'"),
+export async function loadRound(db: Database): Promise<{ users: UserRules[]; states: Map<string, SourceState> }> {
+  const [users, states] = await db.batch<unknown>([
+    db.prepare("SELECT u.id, s.value FROM users u LEFT JOIN settings s ON s.key = 'app:' || u.id ORDER BY u.id"),
     db.prepare("SELECT * FROM sources"),
   ]);
-  const app = (stored!.results as { value: string }[])[0];
   return {
-    settings: app ? mergeSettings(JSON.parse(app.value)) : DEFAULT_SETTINGS,
+    users: (users!.results as { id: number; value: string | null }[])
+      .map(({ id, value }) => ({ userId: id, settings: parseSettings(value) })),
     states: new Map((states!.results as SourceState[]).map((row) => [row.id, row])),
   };
 }
@@ -119,63 +129,103 @@ export async function insertArticles(db: Database, source: Source, articles: New
   );
 }
 
-export interface Cluster {
-  id: number;
+/** Bir kişinin kurallarına göre bakılacak olay. */
+export interface Candidate {
+  userId: number;
+  clusterId: number;
+  /** Kişinin penceresinin başlangıcı. */
+  since: number;
+}
+
+export interface Standing {
+  user_id: number;
+  cluster_id: number;
   lang: Lang;
-  title: string;
-  url: string;
-  source_id: string;
+  /** Olayı kişinin penceresinde veren farklı kaynak sayısı. */
+  sources: number;
   state: string | null;
-  critical: number;
+  critical: number | null;
 }
 
-/** Olayları son pencerede veren farklı kaynak sayısını günceller ve olayları döndürür. */
-export async function refreshClusters(db: Database, ids: number[], since: number) {
-  if (ids.length === 0) return [];
-  const update = db.prepare(
-    `UPDATE clusters SET source_count = MAX(source_count,
-       (SELECT COUNT(DISTINCT source_id) FROM articles WHERE cluster_id = ?1 AND published_at >= ?2))
-     WHERE id = ?1 RETURNING *`,
-  );
-  const rows = await db.batch<Cluster & { source_count: number }>(ids.map((id) => update.bind(id, since)));
-  return rows.flatMap(({ results }) => results);
+/** Olayların kaynak sayısını günceller; her aday için son durumu ve varsa önceki kararı döndürür. */
+export async function refreshClusters(db: Database, candidates: Candidate[], since: number): Promise<Standing[]> {
+  if (candidates.length === 0) return [];
+  const count = "SELECT COUNT(DISTINCT source_id) FROM articles WHERE cluster_id =";
+  const [, standings] = await db.batch<Standing>([
+    db
+      .prepare(
+        `UPDATE clusters SET source_count = MAX(source_count, (${count} clusters.id AND published_at >= ?2))
+         WHERE id IN (SELECT value FROM json_each(?1))`,
+      )
+      .bind(JSON.stringify([...new Set(candidates.map((c) => c.clusterId))]), since),
+    db
+      .prepare(
+        `SELECT p.value ->> 'userId' AS user_id, c.id AS cluster_id, c.lang, d.state, d.critical,
+           (${count} c.id AND published_at >= p.value ->> 'since') AS sources
+         FROM json_each(?) p JOIN clusters c ON c.id = p.value ->> 'clusterId'
+           LEFT JOIN decisions d ON d.cluster_id = c.id AND d.user_id = p.value ->> 'userId'`,
+      )
+      .bind(JSON.stringify(candidates)),
+  ]);
+  return standings!.results;
 }
 
-export async function sentSince(db: Database, since: number): Promise<number> {
+export async function sentSince(db: Database, userId: number, since: number): Promise<number> {
   const row = await db
-    .prepare("SELECT COUNT(*) AS n FROM clusters WHERE decided_at >= ? AND critical = 0 AND state IN ('pending', 'sent')")
-    .bind(since)
+    .prepare(
+      `SELECT COUNT(*) AS n FROM decisions
+       WHERE user_id = ? AND decided_at >= ? AND critical = 0 AND state IN ('pending', 'sent')`,
+    )
+    .bind(userId, since)
     .first<{ n: number }>();
   return row?.n ?? 0;
 }
 
-export async function saveDecision(db: Database, id: number, decision: Decision, time: number) {
+export async function saveDecision(db: Database, userId: number, clusterId: number, decision: Decision, time: number) {
   await db
-    .prepare("UPDATE clusters SET state = ?, reason = ?, critical = ?, decided_at = ?, attempts = 0 WHERE id = ?")
-    .bind(decision.state, decision.reason, decision.critical ? 1 : 0, time, id)
+    .prepare(
+      `INSERT OR REPLACE INTO decisions (user_id, cluster_id, state, reason, critical, decided_at, attempts)
+       VALUES (?, ?, ?, ?, ?, ?, 0)`,
+    )
+    .bind(userId, clusterId, decision.state, decision.reason, decision.critical ? 1 : 0, time)
     .run();
 }
 
 export const MAX_ATTEMPTS = 3;
 
-export type PendingCluster = Cluster & { attempts: number; reason: string };
-
-/** Kaynak durumlarını yazar; aynı çağrıda bekleyen bildirimleri alıp deneme sayılarını artırır. */
-export async function finishRound(db: Database, marks: Statement[]): Promise<PendingCluster[]> {
-  const claim = db.prepare(
-    "UPDATE clusters SET attempts = attempts + 1 WHERE state = 'pending' AND decided_at IS NOT NULL RETURNING *",
-  );
-  return (await db.batch<PendingCluster>([...marks, claim])).at(-1)!.results;
+export interface PendingNotice {
+  user_id: number;
+  cluster_id: number;
+  reason: string;
+  critical: number;
+  attempts: number;
+  lang: Lang;
+  title: string;
+  url: string;
+  source_id: string;
 }
 
-export async function setState(db: Database, id: number, state: string) {
-  await db.prepare("UPDATE clusters SET state = ? WHERE id = ?").bind(state, id).run();
+/** Kaynak durumlarını yazar; aynı çağrıda bekleyen bildirimlerin deneme sayılarını artırıp onları alır. */
+export async function finishRound(db: Database, marks: Statement[]): Promise<PendingNotice[]> {
+  return (await db.batch<PendingNotice>([
+    ...marks,
+    db.prepare("UPDATE decisions SET attempts = attempts + 1 WHERE state = 'pending'"),
+    db.prepare(
+      `SELECT d.user_id, d.cluster_id, d.reason, d.critical, d.attempts, c.lang, c.title, c.url, c.source_id
+       FROM decisions d JOIN clusters c ON c.id = d.cluster_id WHERE d.state = 'pending'`,
+    ),
+  ])).at(-1)!.results;
+}
+
+export async function setState(db: Database, userId: number, clusterId: number, state: string) {
+  await db.prepare("UPDATE decisions SET state = ? WHERE user_id = ? AND cluster_id = ?").bind(state, userId, clusterId).run();
 }
 
 export async function deleteOlderThan(db: Database, time: number) {
   await db.batch([
     db.prepare("DELETE FROM articles WHERE published_at < ?").bind(time),
     db.prepare("DELETE FROM clusters WHERE created_at < ? AND id NOT IN (SELECT cluster_id FROM articles)").bind(time),
+    db.prepare("DELETE FROM decisions WHERE decided_at < ? AND cluster_id NOT IN (SELECT id FROM clusters)").bind(time),
   ]);
 }
 
@@ -189,7 +239,6 @@ export interface ArticleRow {
   image: string | null;
   published_at: number;
   source_count: number;
-  state: string | null;
 }
 
 export async function listArticles(
@@ -201,7 +250,7 @@ export async function listArticles(
   const { results } = await db
     .prepare(
       `SELECT a.id, a.source_id, a.url, COALESCE(a.title_tr, a.title) AS title,
-         COALESCE(a.summary_tr, a.summary) AS summary, a.title_tr IS NOT NULL AS translated, a.image, a.published_at, c.source_count, c.state
+         COALESCE(a.summary_tr, a.summary) AS summary, a.title_tr IS NOT NULL AS translated, a.image, a.published_at, c.source_count
        FROM articles a JOIN clusters c ON c.id = a.cluster_id
        WHERE (a.published_at, a.id) < (?1, ?2) AND a.source_id IN (SELECT value FROM json_each(?3))
        ORDER BY a.published_at DESC, a.id DESC LIMIT ?4`,
@@ -211,15 +260,15 @@ export async function listArticles(
   return results;
 }
 
-export async function listImportant(db: Database, limit: number) {
+export async function listImportant(db: Database, userId: number, limit: number) {
   const { results } = await db
     .prepare(
       `SELECT c.id, COALESCE(a.title_tr, c.title) AS title, a.title_tr IS NOT NULL AS translated, c.url, c.source_id,
-         c.source_count, c.state, c.reason, c.critical, c.decided_at
-       FROM clusters c LEFT JOIN articles a ON a.source_id = c.source_id AND a.key = c.url
-       WHERE c.decided_at IS NOT NULL ORDER BY c.decided_at DESC LIMIT ?`,
+         c.source_count, d.state, d.reason, d.critical, d.decided_at
+       FROM decisions d JOIN clusters c ON c.id = d.cluster_id LEFT JOIN articles a ON a.source_id = c.source_id AND a.key = c.url
+       WHERE d.user_id = ? ORDER BY d.decided_at DESC LIMIT ?`,
     )
-    .bind(limit)
+    .bind(userId, limit)
     .all();
   return results;
 }
@@ -231,17 +280,18 @@ export interface Subscription {
   origin: string;
 }
 
-export async function subscriptions(db: Database): Promise<Subscription[]> {
-  return (await db.prepare("SELECT * FROM push_subscriptions").all<Subscription>()).results;
+export async function subscriptions(db: Database, userId: number): Promise<Subscription[]> {
+  return (await db.prepare("SELECT * FROM push_subscriptions WHERE user_id = ?").bind(userId).all<Subscription>()).results;
 }
 
-export async function saveSubscription(db: Database, sub: Subscription, time: number) {
+export async function saveSubscription(db: Database, userId: number, sub: Subscription, time: number) {
   await db
     .prepare(
-      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, origin, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, origin = excluded.origin`,
+      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, origin, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, origin = excluded.origin,
+         user_id = excluded.user_id`,
     )
-    .bind(sub.endpoint, sub.p256dh, sub.auth, sub.origin, time)
+    .bind(sub.endpoint, sub.p256dh, sub.auth, sub.origin, time, userId)
     .run();
 }
 

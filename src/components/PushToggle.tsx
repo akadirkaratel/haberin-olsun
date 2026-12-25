@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
-import { currentSubscription, disablePush, enablePush, pushSupported } from "../lib/push.ts";
+import { currentSubscription, disablePush, enablePush, needsHomeScreen, pushSupported } from "../lib/push.ts";
 
 export function PushToggle() {
   const [active, setActive] = useState<boolean | null>(null);
@@ -25,7 +25,11 @@ export function PushToggle() {
   }
 
   if (!pushSupported) {
-    return <p className="text-sm text-muted">Bu tarayıcı bildirimleri desteklemiyor. iPhone'da önce uygulamayı ana ekrana ekle.</p>;
+    return <p className="text-sm text-muted">
+      {needsHomeScreen
+        ? "Bildirimler için Paylaş düğmesinden Ana Ekrana Ekle'yi seç ve uygulamayı oradan aç. iOS 16.4 veya üzeri gerekir."
+        : "Bu cihaz bildirimleri desteklemiyor. iPhone'da iOS 16.4 veya üzeri gerekir."}
+    </p>;
   }
 
   return (

@@ -1,5 +1,5 @@
 import {
-  addJournalist, deleteOldPosts, insertPosts, nextJournalist, saveJournalistState, type Journalist, type JournalistKind,
+  addFollow, addJournalist, deleteOldPosts, findJournalist, insertPosts, nextJournalist, saveJournalistState, type Journalist, type JournalistKind,
 } from "../db/journalists.ts";
 import type { Env } from "../env.ts";
 import { parseAuthorPage } from "./author-page.ts";
@@ -81,8 +81,13 @@ async function store(env: Env, id: number, items: FeedItem[], now: number) {
 }
 
 /** Gazeteci ekler ve haberlerini hemen okur. Adres verilmezse adının geçtiği haberler izlenir. */
-export async function follow(env: Env, name: string, address: string, now: number) {
+export async function follow(env: Env, userId: number, name: string, address: string, now: number) {
   const { kind, url } = address ? await resolve(address) : { kind: "haber" as const, url: `haber:${name}` };
+  const existing = await findJournalist(env.DB, url);
+  if (existing !== null) {
+    if (await addFollow(env.DB, userId, existing, name)) return;
+    throw new FollowError("Bu gazeteci ya da adres zaten ekli");
+  }
   let result: FeedResult | null = null;
   let failure: string | null = null;
   if (kind !== "x") try {
@@ -93,7 +98,7 @@ export async function follow(env: Env, name: string, address: string, now: numbe
     if (kind !== "haber" && kind !== "youtube") throw new FollowError(`Akış okunamadı (${failure})`);
   }
   const id = await addJournalist(env.DB, name, kind, url);
-  if (id === null) throw new FollowError("Bu gazeteci ya da adres zaten ekli");
+  await addFollow(env.DB, userId, id, name);
   if (result?.items) await store(env, id, result.items, now);
   await saveJournalistState(env.DB, id, now, result, failure);
 }
