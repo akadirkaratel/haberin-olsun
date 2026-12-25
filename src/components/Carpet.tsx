@@ -16,7 +16,7 @@ export function Medallion({ className }: { className?: string }) {
 export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <header>
-      <div className="carpet-field flex min-h-16 items-center justify-between gap-4 px-4 py-3 text-ivory">
+      <div className="carpet-field flex min-h-16 items-center justify-between gap-4 px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 text-ivory">
         <h1 className="text-xl font-bold tracking-tight">{title}</h1>
         {children}
       </div>

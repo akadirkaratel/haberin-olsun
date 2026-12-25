@@ -11,7 +11,6 @@ export interface Article {
   image: string | null;
   published_at: number;
   source_count: number;
-  state: string | null;
 }
 
 export interface Journalist {
@@ -44,6 +43,11 @@ export interface Story {
   reason: string;
   critical: number;
   decided_at: number;
+}
+
+export interface Person {
+  id: number;
+  name: string;
 }
 
 export interface SourceInfo {

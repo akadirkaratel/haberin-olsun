@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Medallion, PageHeader } from "../components/Carpet.tsx";
+import { People } from "../components/People.tsx";
 import { PushToggle } from "../components/PushToggle.tsx";
 import { api, type Settings, type SourceInfo } from "../lib/api.ts";
 import { disablePush } from "../lib/push.ts";
@@ -30,6 +31,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [keywords, setKeywords] = useState("");
+  const [owner, setOwner] = useState(false);
   const [message, setMessage] = useState("");
 
   function show(next: Settings) {
@@ -39,6 +41,7 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
 
   useEffect(() => {
     api<Settings>("/settings").then(show, (cause: Error) => setMessage(cause.message));
+    api<{ owner: boolean }>("/me").then((me) => setOwner(me.owner), (cause: Error) => setMessage(cause.message));
   }, []);
 
   function change<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -135,6 +138,8 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
         </>
       )}
       <p role="status" className="px-4 pt-4 text-sm empty:hidden">{message}</p>
+
+      {owner && <Group title="Kişiler"><People /></Group>}
 
       <Group title="Kaynaklar">
         <ul className="grid gap-3 text-sm">

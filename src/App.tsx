@@ -41,8 +41,16 @@ export function App() {
     const moved = () => setTab(tabFromHash());
     window.addEventListener("oturum-bitti", ended);
     window.addEventListener("hashchange", moved);
+    // Açık uygulamada bildirime dokunuldu (public/sw.js).
+    const notified = (event: MessageEvent) => {
+      if (event.data !== "onemli") return;
+      if (tabFromHash() === "onemli") location.reload(); // Liste yenilensin.
+      else location.hash = "onemli";
+    };
+    navigator.serviceWorker?.addEventListener("message", notified);
     void start();
     return () => {
+      navigator.serviceWorker?.removeEventListener("message", notified);
       window.removeEventListener("oturum-bitti", ended);
       window.removeEventListener("hashchange", moved);
     };

@@ -18,9 +18,9 @@ export function publicKey(jwk: string): string {
   return btoa(`\x04${bytes(x)}${bytes(y)}`).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** Kayıtlı telefonlara gönderir; ulaşan cihaz sayısını döndürür. Ölü kayıtları siler. */
-export async function sendNotice(env: Env, notice: Notice): Promise<{ delivered: number; devices: number }> {
-  const devices = await subscriptions(env.DB);
+/** Kişinin kayıtlı telefonlarına gönderir; ulaşan cihaz sayısını döndürür. Ölü kayıtları siler. */
+export async function sendNotice(env: Env, userId: number, notice: Notice): Promise<{ delivered: number; devices: number }> {
+  const devices = await subscriptions(env.DB, userId);
   const privateJWK = await privateKey(env.DB);
   let delivered = 0;
   for (const device of devices) {

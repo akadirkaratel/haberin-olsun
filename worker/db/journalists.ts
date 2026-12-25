@@ -13,26 +13,49 @@ export interface Journalist extends FeedState {
   last_error: string | null;
 }
 
-export async function listJournalists(db: Database) {
+export async function listJournalists(db: Database, userId: number) {
   const { results } = await db
-    .prepare("SELECT id, name, kind, last_success_at, last_error FROM journalists ORDER BY id")
+    .prepare(
+      `SELECT j.id, f.name, j.kind, j.last_success_at, j.last_error
+       FROM follows f JOIN journalists j ON j.id = f.journalist_id WHERE f.user_id = ? ORDER BY j.id`,
+    )
+    .bind(userId)
     .all<Pick<Journalist, "id" | "name" | "kind" | "last_success_at" | "last_error">>();
   return results.sort((a, b) => a.name.localeCompare(b.name, "tr")); // SQLite Türkçe harfleri sona atar.
 }
 
-/** Yeni kaydın numarası; aynı akış zaten varsa null. */
-export async function addJournalist(db: Database, name: string, kind: JournalistKind, url: string): Promise<number | null> {
-  const row = await db
-    .prepare("INSERT INTO journalists (name, kind, feed_url) VALUES (?, ?, ?) ON CONFLICT (feed_url) DO NOTHING RETURNING id")
-    .bind(name, kind, url)
-    .first<{ id: number }>();
+/** Akış zaten okunuyorsa numarası. */
+export async function findJournalist(db: Database, url: string): Promise<number | null> {
+  const row = await db.prepare("SELECT id FROM journalists WHERE feed_url = ?").bind(url).first<{ id: number }>();
   return row?.id ?? null;
 }
 
-export async function removeJournalist(db: Database, id: number) {
+export async function addJournalist(db: Database, name: string, kind: JournalistKind, url: string): Promise<number> {
+  const row = await db
+    .prepare(
+      `INSERT INTO journalists (name, kind, feed_url) VALUES (?, ?, ?)
+       ON CONFLICT (feed_url) DO UPDATE SET feed_url = excluded.feed_url RETURNING id`,
+    )
+    .bind(name, kind, url)
+    .first<{ id: number }>();
+  return row!.id;
+}
+
+/** Kişi bu akışı zaten izliyorsa false. */
+export async function addFollow(db: Database, userId: number, journalistId: number, name: string): Promise<boolean> {
+  const { meta } = await db
+    .prepare("INSERT OR IGNORE INTO follows (user_id, journalist_id, name) VALUES (?, ?, ?)")
+    .bind(userId, journalistId, name)
+    .run();
+  return meta.changes > 0;
+}
+
+/** İzlemeyi bırakır; akışı izleyen başka kimse kalmadıysa haberleriyle birlikte siler. */
+export async function removeJournalist(db: Database, userId: number, id: number) {
   await db.batch([
-    db.prepare("DELETE FROM posts WHERE journalist_id = ?").bind(id),
-    db.prepare("DELETE FROM journalists WHERE id = ?").bind(id),
+    db.prepare("DELETE FROM follows WHERE user_id = ? AND journalist_id = ?").bind(userId, id),
+    db.prepare("DELETE FROM posts WHERE journalist_id = ?1 AND NOT EXISTS (SELECT 1 FROM follows WHERE journalist_id = ?1)").bind(id),
+    db.prepare("DELETE FROM journalists WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM follows WHERE journalist_id = ?1)").bind(id),
   ]);
 }
 
@@ -77,15 +100,18 @@ export async function deleteOldPosts(db: Database, time: number) {
   await db.prepare("DELETE FROM posts WHERE published_at < ?").bind(time).run();
 }
 
-export async function listPosts(db: Database, name: string, before: { time: number; id: number } | null, limit: number) {
+export async function listPosts(
+  db: Database, userId: number, name: string, before: { time: number; id: number } | null, limit: number,
+) {
   const { results } = await db
     .prepare(
-      `SELECT p.id, p.url, p.title, p.summary, p.image, p.publisher, p.published_at, j.name, j.kind
+      `SELECT p.id, p.url, p.title, p.summary, p.image, p.publisher, p.published_at, f.name, j.kind
        FROM posts p JOIN journalists j ON j.id = p.journalist_id
-       WHERE (p.published_at, p.id) < (?1, ?2) AND (?3 = '' OR j.name = ?3)
+         JOIN follows f ON f.journalist_id = p.journalist_id AND f.user_id = ?5
+       WHERE (p.published_at, p.id) < (?1, ?2) AND (?3 = '' OR f.name = ?3)
        ORDER BY p.published_at DESC, p.id DESC LIMIT ?4`,
     )
-    .bind(before?.time ?? Number.MAX_SAFE_INTEGER, before?.id ?? 0, name, limit)
+    .bind(before?.time ?? Number.MAX_SAFE_INTEGER, before?.id ?? 0, name, limit, userId)
     .all<{ id: number; published_at: number }>();
   return results;
 }

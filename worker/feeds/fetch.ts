@@ -1,13 +1,12 @@
 import {
   createClusters, deleteOlderThan, finishRound, insertArticles, knownKeys, loadRound, markFailure, markSuccess,
   MAX_ATTEMPTS, recentTokens, refreshClusters, saveDecision, sentSince, setState,
-  type NewArticle, type PendingCluster, type SourceState,
+  type Candidate, type NewArticle, type PendingNotice, type SourceState, type UserRules,
 } from "../db/queries.ts";
 import type { Env, Statement } from "../env.ts";
 import { StoryIndex, tokenize } from "../importance/cluster.ts";
 import { criticalMatch, decide, startOfDayInIstanbul } from "../importance/rules.ts";
 import { sendNotice } from "../push/send.ts";
-import type { Settings } from "../settings.ts";
 import { noticeTitle } from "../translate.ts";
 import { parseEntry, scanFeed, type FeedEntry, type FeedItem } from "./parse.ts";
 import { SOURCES, sourcesForMinute, type Source } from "./sources.ts";
@@ -59,8 +58,9 @@ function newItems(entries: FeedEntry[], known: Set<string>, now: number): FeedIt
   return items;
 }
 
-async function store(env: Env, source: Source, items: FeedItem[], settings: Settings, now: number) {
-  const since = now - settings.windowMinutes * MINUTE;
+async function store(env: Env, source: Source, items: FeedItem[], users: UserRules[], now: number) {
+  // Olaylar ortaktır; en geniş pencereye göre eşleştirilir, kararlar kişinin kendi penceresine göre verilir.
+  const since = now - Math.max(...users.map(({ settings }) => settings.windowMinutes)) * MINUTE;
   const drafts = items.map((item) => {
     const publishedAt = Math.min(item.publishedAt ?? now, now);
     return { item, publishedAt, tokens: tokenize(item.title, source.lang), recent: publishedAt >= since };
@@ -84,49 +84,61 @@ async function store(env: Env, source: Source, items: FeedItem[], settings: Sett
     return { item, publishedAt, tokens, clusterId: id < 0 ? created[-id - 1]! : id };
   });
   await insertArticles(env.DB, source, articles);
-  await judge(env, source, articles.filter((_, i) => drafts[i]!.recent), new Set(created), settings, now, since);
+  await judge(env, source, articles.filter((_, i) => drafts[i]!.recent), new Set(created), users, now, since);
 }
 
 async function judge(
-  env: Env, source: Source, articles: NewArticle[], created: Set<number>, settings: Settings, now: number, since: number,
+  env: Env, source: Source, articles: NewArticle[], created: Set<number>, users: UserRules[], now: number, since: number,
 ) {
-  const keywords = new Map<number, string | null>();
-  for (const { item, clusterId } of articles) {
-    keywords.set(clusterId, keywords.get(clusterId) ?? criticalMatch(item.title, source.lang, settings));
+  const keywords = new Map<string, string | null>();
+  const candidates: Candidate[] = [];
+  for (const { userId, settings } of users) {
+    const start = now - settings.windowMinutes * MINUTE;
+    const mine = new Map<number, string | null>();
+    for (const { item, clusterId, publishedAt } of articles) {
+      if (publishedAt >= start) mine.set(clusterId, mine.get(clusterId) ?? criticalMatch(item.title, source.lang, settings));
+    }
+    // Az önce açılan olayda tek kaynak vardır; kritik değilse bakmaya gerek yok.
+    const needed = source.lang === "tr" ? settings.minSourcesTr : settings.minSourcesEn;
+    for (const [clusterId, keyword] of mine) {
+      if (!keyword && needed !== 1 && created.has(clusterId)) continue;
+      keywords.set(`${userId}:${clusterId}`, keyword);
+      candidates.push({ userId, clusterId, since: start });
+    }
   }
-  // Az önce açılan olayda tek kaynak vardır; kritik değilse bakmaya gerek yok.
-  const needed = source.lang === "tr" ? settings.minSourcesTr : settings.minSourcesEn;
-  const ids = [...keywords].filter(([id, keyword]) => keyword || needed === 1 || !created.has(id)).map(([id]) => id);
 
-  for (const cluster of await refreshClusters(env.DB, ids, since)) {
-    const keyword = keywords.get(cluster.id) ?? null;
+  const rules = new Map(users.map(({ userId, settings }) => [userId, settings]));
+  for (const standing of await refreshClusters(env.DB, candidates, since)) {
+    const { user_id: userId, cluster_id: clusterId, state, critical } = standing;
+    const keyword = keywords.get(`${userId}:${clusterId}`) ?? null;
     // Karar bir kez verilir; yalnızca sonradan kritik olan haber yeniden değerlendirilir.
-    if (cluster.state === "pending" || cluster.state === "sent") continue;
-    if (cluster.state && (!keyword || cluster.critical)) continue;
-    const story = { lang: cluster.lang, sourceCount: cluster.source_count, keyword };
+    if (state === "pending" || state === "sent") continue;
+    if (state && (!keyword || critical)) continue;
+    const story = { lang: standing.lang, sourceCount: standing.sources, keyword };
+    const settings = rules.get(userId)!;
     if (!decide(story, settings, now, 0)) continue;
-    const sentToday = await sentSince(env.DB, startOfDayInIstanbul(now));
-    await saveDecision(env.DB, cluster.id, decide(story, settings, now, sentToday)!, now);
+    const sentToday = await sentSince(env.DB, userId, startOfDayInIstanbul(now));
+    await saveDecision(env.DB, userId, clusterId, decide(story, settings, now, sentToday)!, now);
   }
 }
 
-async function deliver(env: Env, pending: PendingCluster[]) {
-  for (const cluster of pending) {
-    const { delivered } = await sendNotice(env, {
-      title: cluster.critical ? "Kritik gelişme" : "Önemli gelişme",
-      body: `${await noticeTitle(env, cluster)}\n${cluster.critical ? (SOURCES.find((s) => s.id === cluster.source_id)?.name ?? "") : cluster.reason}`,
-      url: cluster.url,
-      tag: `olay-${cluster.id}`,
-      urgent: cluster.critical === 1,
+async function deliver(env: Env, pending: PendingNotice[]) {
+  for (const notice of pending) {
+    const { delivered } = await sendNotice(env, notice.user_id, {
+      title: notice.critical ? "Kritik gelişme" : "Önemli gelişme",
+      body: `${await noticeTitle(env, notice)}\n${notice.critical ? (SOURCES.find((s) => s.id === notice.source_id)?.name ?? "") : notice.reason}`,
+      url: notice.url,
+      tag: `olay-${notice.cluster_id}`,
+      urgent: notice.critical === 1,
     });
-    if (delivered > 0) await setState(env.DB, cluster.id, "sent");
-    else if (cluster.attempts >= MAX_ATTEMPTS) await setState(env.DB, cluster.id, "failed");
+    if (delivered > 0) await setState(env.DB, notice.user_id, notice.cluster_id, "sent");
+    else if (notice.attempts >= MAX_ATTEMPTS) await setState(env.DB, notice.user_id, notice.cluster_id, "failed");
   }
 }
 
 /** Zamanlanmış görevin her dakikalık turu. */
 export async function runMinute(env: Env, time: number) {
-  const { settings, states } = await loadRound(env.DB);
+  const { users, states } = await loadRound(env.DB);
   const marks: Statement[] = [];
   const fail = (source: Source, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
@@ -151,7 +163,7 @@ export async function runMinute(env: Env, time: number) {
     try {
       const position = changed.indexOf(feed);
       const items = position < 0 ? [] : newItems(feed.entries, known[position]!, time);
-      if (items.length > 0) await store(env, feed.source, items, settings, time);
+      if (items.length > 0) await store(env, feed.source, items, users, time);
       // Kayıt başarılı olmadan etag saklanmaz; yoksa yarım kalan haberler bir daha okunmaz.
       marks.push(markSuccess(env.DB, feed.source.id, time, feed.etag, feed.modified));
     } catch (error) {

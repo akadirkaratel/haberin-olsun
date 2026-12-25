@@ -1,6 +1,6 @@
 # Haberin Olsun
 
-Türkiye ve dünyadan haberleri RSS ile toplayan, önemli gelişmelerde telefona bildirim gönderen kişisel PWA.
+Türkiye ve dünyadan haberleri RSS ile toplayan, önemli gelişmelerde telefona bildirim gönderen, sahibinin ve eklediği birkaç kişinin kullandığı PWA.
 Tek bir Cloudflare Worker, D1 veritabanı ve React arayüzünden oluşur.
 
 ## Yayına alma (tarayıcıdan)
@@ -37,6 +37,15 @@ Yerelde çeviri yapılmaz, haberler özgün dilinde kalır. Testler: `npm test`.
 Uygulama deneme modunda başlar: önemli bulduğu haberleri **Önemli** sekmesinde toplar ama bildirim göndermez.
 Seçimler doğru görünüyorsa **Ayarlar > Önemli haberleri bildir** kutusunu aç. Eşikler, sessiz saatler ve kritik kelimeler
 de oradan değişir. Kaynak listesi `worker/feeds/sources.ts` dosyasındadır.
+
+## Başka kişiler
+
+Sahip, **Ayarlar > Kişiler** bölümünden en fazla dört kişi ekler. Uygulama her kişiye bir parola üretir ve bir kez gösterir;
+veritabanında yalnızca özeti durur. Haber akışı ortaktır; gazeteciler, ayarlar, önemli haberler ve bildirimler kişiye özeldir.
+**Yeni parola** eskisini ve açık oturumları kapatır, **Çıkar** kişinin bütün kayıtlarını siler. `APP_PASSWORD` sahibin parolasıdır.
+
+iPhone'da (iOS 16.4 ve üzeri) bildirim için adres Safari'de açılır, **Paylaş > Ana Ekrana Ekle** seçilir ve uygulamaya ana
+ekrandaki simgesinden girilir. iPhone'da bildirime dokununca haberin kendisi değil **Önemli** sekmesi açılır.
 
 ## Çeviri
 
