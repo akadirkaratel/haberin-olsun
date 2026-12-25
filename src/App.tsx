@@ -58,11 +58,12 @@ export function App() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl pb-[calc(4.5rem+env(safe-area-inset-bottom))]">
+    <div className="mx-auto max-w-2xl pb-[calc(5.25rem+env(safe-area-inset-bottom))]">
       {tab === "akis" && <Feed sources={sources} />}
       {tab === "onemli" && <Important sources={sources} />}
       {tab === "ayarlar" && <SettingsPage sources={sources} />}
-      <nav className="fixed inset-x-0 bottom-0 border-t border-line bg-page pb-[env(safe-area-inset-bottom)]">
+      <nav className="fixed inset-x-0 bottom-0 z-10 bg-page pb-[env(safe-area-inset-bottom)]">
+        <div className="carpet-border-thin" />
         <div className="mx-auto flex max-w-2xl">
           {TABS.map(({ id, label }) => (
             <a

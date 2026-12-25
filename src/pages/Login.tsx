@@ -21,7 +21,9 @@ export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
 
   return (
     <main className="mx-auto grid min-h-dvh max-w-sm content-center p-6">
-      <img src="/icons/icon-192.png" alt="" className="mb-5 size-24 rounded-full" />
+      <div className="carpet-rug mb-8 grid h-60 place-items-center">
+        <img src="/icons/icon-192.png" alt="" className="size-32 rounded-full" />
+      </div>
       <h1 className="text-3xl font-bold tracking-tight">Haberin Olsun</h1>
       <form onSubmit={submit} className="mt-8 grid gap-3">
         <label htmlFor="password" className="text-sm font-medium">Parola</label>

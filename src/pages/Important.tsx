@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EmptyState, PageHeader } from "../components/Carpet.tsx";
 import { Crescent } from "../components/Crescent.tsx";
 import { api, type SourceInfo, type Story } from "../lib/api.ts";
 import { ago } from "../lib/time.ts";
@@ -27,14 +28,12 @@ export function Important({ sources }: { sources: SourceInfo[] }) {
 
   return (
     <main>
-      <header className="border-b border-line px-4 py-4">
-        <h1 className="text-xl font-bold tracking-tight">Önemli gelişmeler</h1>
-      </header>
+      <PageHeader title="Önemli gelişmeler" />
       {error && <p role="alert" className="px-4 py-3 text-sm text-accent">{error}</p>}
-      {stories?.length === 0 && <p className="px-4 py-16 text-center text-muted">Henüz önemli bulunan bir haber yok.</p>}
+      {stories?.length === 0 && <EmptyState>Henüz önemli bulunan bir haber yok.</EmptyState>}
       <ul>
         {stories?.map((story) => (
-          <li key={story.id} className="border-b border-line">
+          <li key={story.id} className="carpet-divider">
             <a href={story.url} target="_blank" rel="noopener noreferrer" className="block px-4 py-4 active:bg-raised">
               <p className="text-xs text-muted">
                 <span className="mr-2 inline-flex items-center gap-1 align-bottom font-semibold text-accent">

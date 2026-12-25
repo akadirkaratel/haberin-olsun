@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArticleCard } from "../components/ArticleCard.tsx";
+import { EmptyState, PageHeader } from "../components/Carpet.tsx";
 import { Crescent } from "../components/Crescent.tsx";
 import { api, type Article, type SourceInfo } from "../lib/api.ts";
 
@@ -57,15 +58,14 @@ export function Feed({ sources }: { sources: SourceInfo[] }) {
 
   return (
     <main>
-      <header className="sticky top-0 z-10 border-b border-line bg-page px-4 pt-4">
-        <div className="flex items-center justify-between gap-4">
-          <h1 className="text-xl font-bold tracking-tight">Haberin Olsun</h1>
-          <button onClick={() => void load()} disabled={busy} className="flex items-center gap-1.5 py-2 text-sm font-medium text-muted">
+      <PageHeader title="Haberin Olsun">
+          <button onClick={() => void load()} disabled={busy} className="flex items-center gap-1.5 py-2 text-sm font-medium">
             <Crescent className={`size-4 ${busy ? "motion-safe:animate-spin" : ""}`} />
             {busy ? "Yükleniyor" : "Yenile"}
           </button>
-        </div>
-        <div className="flex items-center justify-between gap-2">
+      </PageHeader>
+      <div className="carpet-divider sticky top-0 z-10 bg-page">
+        <div className="flex items-center justify-between gap-2 px-4">
           <div className="flex gap-4">
             {SECTIONS.map(({ id, label }) => (
               <button
@@ -91,7 +91,7 @@ export function Feed({ sources }: { sources: SourceInfo[] }) {
             ))}
           </select>
         </div>
-      </header>
+      </div>
 
       {error && <p role="alert" className="px-4 py-3 text-sm text-accent">{error}</p>}
       {broken.length > 0 && (
@@ -100,7 +100,7 @@ export function Feed({ sources }: { sources: SourceInfo[] }) {
         </p>
       )}
       {page?.articles.length === 0 && (
-        <p className="px-4 py-16 text-center text-muted">Henüz haber yok. Kaynaklar birkaç dakikada bir okunur.</p>
+        <EmptyState>Henüz haber yok. Kaynaklar birkaç dakikada bir okunur.</EmptyState>
       )}
       <ul>
         {page?.articles.map((article) => (

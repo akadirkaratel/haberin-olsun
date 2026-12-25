@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Medallion, PageHeader } from "../components/Carpet.tsx";
 import { PushToggle } from "../components/PushToggle.tsx";
 import { api, type Settings, type SourceInfo } from "../lib/api.ts";
 import { disablePush } from "../lib/push.ts";
@@ -8,9 +9,11 @@ const INPUT = "rounded-lg border border-line bg-raised px-3 py-2 text-base";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="border-b border-line px-4 py-6">
-      <h2 className="mb-4 text-lg font-semibold">{title}</h2>
-      <div className="grid gap-4">{children}</div>
+    <section className="carpet-divider">
+      <h2 className="flex items-center gap-2 px-4 pt-6 text-lg font-semibold">
+        <Medallion className="size-6" />{title}
+      </h2>
+      <div className="grid gap-4 px-4 pt-4 pb-6">{children}</div>
     </section>
   );
 }
@@ -78,9 +81,7 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
 
   return (
     <main>
-      <header className="border-b border-line px-4 py-4">
-        <h1 className="text-xl font-bold tracking-tight">Ayarlar</h1>
-      </header>
+      <PageHeader title="Ayarlar" />
 
       <Group title="Bu telefon"><PushToggle /></Group>
 

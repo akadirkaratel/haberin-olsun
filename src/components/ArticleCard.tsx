@@ -4,7 +4,7 @@ import { ago } from "../lib/time.ts";
 
 export function ArticleCard({ article, source }: { article: Article; source: string }) {
   return (
-    <li className="border-b border-line">
+    <li className="carpet-divider">
       <a href={article.url} target="_blank" rel="noopener noreferrer" className="flex gap-4 px-4 py-4 active:bg-raised">
         <div className="min-w-0 flex-1">
           <p className="text-xs text-muted">
