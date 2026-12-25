@@ -8,6 +8,7 @@ import { StoryIndex, tokenize } from "../importance/cluster.ts";
 import { criticalMatch, decide, startOfDayInIstanbul } from "../importance/rules.ts";
 import { sendNotice } from "../push/send.ts";
 import type { Settings } from "../settings.ts";
+import { noticeTitle } from "../translate.ts";
 import { parseEntry, scanFeed, type FeedEntry, type FeedItem } from "./parse.ts";
 import { SOURCES, sourcesForMinute, type Source } from "./sources.ts";
 
@@ -113,7 +114,7 @@ async function deliver(env: Env, pending: PendingCluster[]) {
   for (const cluster of pending) {
     const { delivered } = await sendNotice(env, {
       title: cluster.critical ? "Kritik gelişme" : "Önemli gelişme",
-      body: `${cluster.title}\n${cluster.critical ? (SOURCES.find((s) => s.id === cluster.source_id)?.name ?? "") : cluster.reason}`,
+      body: `${await noticeTitle(env, cluster)}\n${cluster.critical ? (SOURCES.find((s) => s.id === cluster.source_id)?.name ?? "") : cluster.reason}`,
       url: cluster.url,
       tag: `olay-${cluster.id}`,
       urgent: cluster.critical === 1,

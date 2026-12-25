@@ -30,13 +30,19 @@ npx wrangler secret put APP_PASSWORD
 
 `.dev.vars.example` dosyasını `.dev.vars` adıyla kopyala. İki ayrı terminalde `npm run build && npm run dev:worker` ve
 `npm run dev` çalıştır. Zamanlanmış görevi elle tetiklemek için `http://localhost:8787/cdn-cgi/local/scheduled` adresini aç.
-Testler: `npm test`.
+Yerelde çeviri yapılmaz, haberler özgün dilinde kalır. Testler: `npm test`.
 
 ## Bildirim kuralları
 
 Uygulama deneme modunda başlar: önemli bulduğu haberleri **Önemli** sekmesinde toplar ama bildirim göndermez.
 Seçimler doğru görünüyorsa **Ayarlar > Önemli haberleri bildir** kutusunu aç. Eşikler, sessiz saatler ve kritik kelimeler
 de oradan değişir. Kaynak listesi `worker/feeds/sources.ts` dosyasındadır.
+
+## Çeviri
+
+Yabancı kaynakların başlık ve özetleri Cloudflare Workers AI ile Türkçeye çevrilir (`worker/translate.ts`). Ayrı anahtar gerekmez;
+ücretsiz planın günlük 10.000 nöronluk kotası kullanılır. Yeni haber kısa süre İngilizce görünebilir, çeviri iki dakikada bir çalışır.
+Kota biterse haberler özgün dilinde kalır ve kota yenilenince çevrilir. Karta dokununca açılan sayfa kaynağın kendi dilindedir.
 
 ## Simge
 

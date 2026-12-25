@@ -9,6 +9,7 @@ export function ArticleCard({ article, source }: { article: Article; source: str
         <div className="min-w-0 flex-1">
           <p className="text-xs text-muted">
             <span className="font-semibold text-ink">{source}</span>, {ago(article.published_at)}
+            {article.translated === 1 && ", İngilizceden çeviri"}
             {article.source_count > 1 && 
               <span className="ml-2 inline-flex items-center gap-1 align-bottom font-semibold text-accent">
                 <Crescent className="size-3" />{article.source_count} kaynakta

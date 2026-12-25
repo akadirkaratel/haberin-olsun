@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setSetting } from "../worker/db/queries.ts";
@@ -6,11 +6,13 @@ import type { Database, Env, Statement } from "../worker/env.ts";
 import { runMinute } from "../worker/feeds/fetch.ts";
 import { SOURCES, sourcesForMinute } from "../worker/feeds/sources.ts";
 import { api } from "../worker/routes/api.ts";
+import { runTranslations } from "../worker/translate.ts";
 
 /** D1 yerine bellekte gerçek SQLite. */
 function memoryDb(): Database & { raw: DatabaseSync } {
   const raw = new DatabaseSync(":memory:");
-  raw.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+  const folder = new URL("../migrations/", import.meta.url);
+  for (const file of readdirSync(folder).sort()) raw.exec(readFileSync(new URL(file, folder), "utf8"));
   const statement = (sql: string, args: unknown[] = []): Statement => {
     const rows = () => raw.prepare(sql).all(...(args as never[]));
     return {
@@ -38,6 +40,7 @@ let feeds: Record<string, string | number>;
 let pushStatus: number;
 let pushes: string[];
 let calls = 0;
+let ai: ReturnType<typeof vi.fn<Env["AI"]["run"]>>;
 
 async function phone() {
   const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
@@ -46,7 +49,8 @@ async function phone() {
 }
 
 beforeEach(() => {
-  env = { DB: memoryDb(), APP_PASSWORD: "dogru-parola" };
+  ai = vi.fn(async () => { throw new Error("çeviri kapalı"); });
+  env = { DB: memoryDb(), AI: { run: (...args) => ai(...args) }, APP_PASSWORD: "dogru-parola" };
   feeds = {};
   pushes = [];
   pushStatus = 201;
@@ -193,4 +197,60 @@ test("haber listesi sayfalanır", async () => {
   const second = (await (await request(`/articles?before=${first.next}`)).json()) as Page;
   expect(second.next).toBeNull();
   expect(new Set([...first.articles, ...second.articles].map((a) => a.id)).size).toBe(50);
+});
+
+type Item = { id: number; title: string; summary: string };
+const sent = (input: Record<string, unknown>) =>
+  JSON.parse((input.messages as { content: string }[])[1]!.content) as Item[];
+const reply = (rows: unknown) => ({ choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(rows)}\n\`\`\`` } }] });
+const turkish = async (_: string, input: Record<string, unknown>) =>
+  reply(sent(input).map((item) => ({ ...item, title: `TR ${item.title}` })));
+const titles = async (path = "/articles") => {
+  const body = (await (await (await client())(path)).json()) as Record<string, { title: string; translated: number }[]>;
+  return (body.articles ?? body.stories)!.map(({ title, translated }) => [title, translated]);
+};
+
+test("yalnızca yabancı haberler çevrilir, çevrilene kadar özgün başlık görünür", async () => {
+  feeds = { aa: rss([["Türkçe haber", START - MINUTE]], "aa"), bbc: rss([["Foreign story", START]], "bbc") };
+  await round(START);
+  expect(await titles()).toEqual([["Foreign story", 0], ["Türkçe haber", 0]]);
+  ai.mockImplementation(turkish);
+  await runTranslations(env);
+  expect(await titles()).toEqual([["TR Foreign story", 1], ["Türkçe haber", 0]]);
+  await runTranslations(env);
+  expect(ai).toHaveBeenCalledTimes(1);
+});
+
+test("hizmet kapalıyken deneme hakkı yanmaz, bozuk yanıt beş kez denenir", async () => {
+  feeds = { bbc: rss([["First story", START], ["Second story", START - MINUTE]], "bbc") };
+  await round(START);
+  for (let i = 0; i < 7; i++) await runTranslations(env);
+  expect(ai).toHaveBeenCalledTimes(7);
+
+  ai.mockClear();
+  ai.mockImplementation(async (_, input) => reply(sent(input).filter((i) => i.title === "First story").map((i) => ({ ...i, title: "İlk" }))));
+  for (let i = 0; i < 7; i++) await runTranslations(env);
+  expect(ai).toHaveBeenCalledTimes(5);
+  expect(await titles()).toEqual([["İlk", 1], ["Second story", 0]]);
+});
+
+test("yabancı olayın bildirimi beklemeden çevrilir, çeviri yoksa özgün başlıkla gider", async () => {
+  await setSetting(env.DB, "app", JSON.stringify({ mode: "live", quietEnabled: false }));
+  await (await client())("/push/subscribe", "POST", await phone());
+  ai.mockImplementation(turkish);
+  feeds = { bbc: rss([["Magnitude 7.1 earthquake hits Japan", START]], "bbc") };
+  await round(START);
+  expect(pushes).toHaveLength(1);
+  expect(await titles("/important")).toEqual([["TR Magnitude 7.1 earthquake hits Japan", 1]]);
+
+  ai.mockRejectedValue(new Error("kota doldu"));
+  feeds = { guardian: rss([["Magnitude 6.4 earthquake strikes Chile coast", START + 4 * MINUTE]], "guardian") };
+  await round(START + 4 * MINUTE);
+  expect(pushes).toHaveLength(2);
+});
+
+test("sıradaki haberler tablo taranmadan bulunur", () => {
+  const plan = env.DB.raw.prepare(`EXPLAIN QUERY PLAN SELECT id FROM articles
+    WHERE lang <> 'tr' AND title_tr IS NULL AND translate_failures < 5 ORDER BY published_at DESC, id DESC LIMIT 8`).all();
+  expect(JSON.stringify(plan)).toContain("articles_untranslated");
 });
