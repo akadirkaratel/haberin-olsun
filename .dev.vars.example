@@ -1,0 +1,2 @@
+# Yerel geliştirme için .dev.vars adıyla kopyala.
+APP_PASSWORD="yerel-parola"

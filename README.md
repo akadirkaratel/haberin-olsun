@@ -1,0 +1,39 @@
+# Haberin Olsun
+
+Türkiye ve dünyadan haberleri RSS ile toplayan, önemli gelişmelerde telefona bildirim gönderen kişisel PWA.
+Tek bir Cloudflare Worker, D1 veritabanı ve React arayüzünden oluşur.
+
+## Yayına alma (tarayıcıdan)
+
+1. Cloudflare'de **My Profile > API Tokens > Create Token** ile "Edit Cloudflare Workers" şablonunu aç,
+   izinlere **Account > D1 > Edit** ekle ve anahtarı oluştur. Bu izin olmadan veritabanı kurulamaz.
+2. **Workers & Pages** altında bu GitHub deposunu içe aktar. Proje adı `haberin-olsun` olmalı.
+   Derleme komutunu boş bırak, yayın komutuna `npm run deploy` yaz, API anahtarı olarak 1. adımdakini seç.
+3. İlk yayından sonra Worker'ın **Settings > Variables and Secrets** bölümünde `APP_PASSWORD` adlı bir **Secret** ekle.
+   Uygulamaya bu parolayla girilir; uzun ve başka yerde kullanmadığın bir parola seç.
+4. Android'de adresi Chrome ile aç, giriş yap, menüden uygulamayı yükle. **Ayarlar > Bildirimleri aç** ve deneme gönder.
+
+`main` dalına giden her değişiklik otomatik yayınlanır.
+
+## Bilgisayardan yayına alma
+
+Node.js 22 veya üzeri gerekir:
+
+```
+npm install
+npx wrangler login
+npm run deploy
+npx wrangler secret put APP_PASSWORD
+```
+
+## Yerel geliştirme
+
+`.dev.vars.example` dosyasını `.dev.vars` adıyla kopyala. İki ayrı terminalde `npm run build && npm run dev:worker` ve
+`npm run dev` çalıştır. Zamanlanmış görevi elle tetiklemek için `http://localhost:8787/cdn-cgi/local/scheduled` adresini aç.
+Testler: `npm test`.
+
+## Bildirim kuralları
+
+Uygulama deneme modunda başlar: önemli bulduğu haberleri **Önemli** sekmesinde toplar ama bildirim göndermez.
+Seçimler doğru görünüyorsa **Ayarlar > Önemli haberleri bildir** kutusunu aç. Eşikler, sessiz saatler ve kritik kelimeler
+de oradan değişir. Kaynak listesi `worker/feeds/sources.ts` dosyasındadır.

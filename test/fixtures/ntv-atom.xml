@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>NTV</title><link rel="alternate">https://www.ntv.com.tr/gundem</link>
+<entry><id>1</id><title><![CDATA[Ankara'da "büyük" tören &amp; geçit]]></title><summary type="html"><![CDATA[<p>Özet &quot;metni&quot;</p>]]></summary>
+<published>2026-12-24T21:11:06+03:00</published><updated>2026-12-24T21:20:00+03:00</updated>
+<link rel="alternate" href="https://www.ntv.com.tr/turkiye/toren,abc?utm_source=rss&amp;id=5" />
+<content type="html"><![CDATA[<img alt="bozuk "tırnak"" src="x"><title>yanlış</title>]]></content>
+<enclosure url="https://cdn.ntv.com.tr/a.jpg" type="image/jpeg" /></entry>
+<entry><id>2</id><title>Kötü bağlantı</title><link rel="alternate" href="javascript:alert(1)" /></entry>
+</feed>

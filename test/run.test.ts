@@ -1,0 +1,179 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setSetting } from "../worker/db/queries.ts";
+import type { Database, Env, Statement } from "../worker/env.ts";
+import { runMinute } from "../worker/feeds/fetch.ts";
+import { SOURCES, sourcesForMinute } from "../worker/feeds/sources.ts";
+import { api } from "../worker/routes/api.ts";
+
+/** D1 yerine bellekte gerçek SQLite. */
+function memoryDb(): Database & { raw: DatabaseSync } {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+  const statement = (sql: string, args: unknown[] = []): Statement => {
+    const rows = () => raw.prepare(sql).all(...(args as never[]));
+    return {
+      bind: (...values) => statement(sql, values),
+      first: async () => (rows()[0] ?? null) as never,
+      all: async () => ({ results: rows() as never }),
+      run: async () => {
+        const { changes, lastInsertRowid } = raw.prepare(sql).run(...(args as never[]));
+        return { meta: { changes: Number(changes), last_row_id: Number(lastInsertRowid) } };
+      },
+    };
+  };
+  return { raw, prepare: statement, batch: async (list) => Promise.all(list.map((s) => s.run())) };
+}
+
+const START = Date.parse("2026-12-25T12:00:00Z");
+const MINUTE = 60_000;
+let env: Env & { DB: ReturnType<typeof memoryDb> };
+let feeds: Record<string, string | number>;
+let pushStatus: number;
+let pushes: string[];
+
+async function phone() {
+  const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+  const p256dh = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("base64url");
+  return { endpoint: "https://push.test/telefon", keys: { p256dh, auth: Buffer.alloc(16, 7).toString("base64url") } };
+}
+
+beforeEach(() => {
+  env = { DB: memoryDb(), APP_PASSWORD: "dogru-parola" };
+  feeds = {};
+  pushes = [];
+  pushStatus = 201;
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.stubGlobal("fetch", async (input: string) => {
+    if (input.startsWith("https://push.test")) {
+      pushes.push(input);
+      return new Response(null, { status: pushStatus });
+    }
+    const id = SOURCES.find((s) => s.url === input)!.id;
+    const feed = feeds[id] ?? 503;
+    return typeof feed === "number" ? new Response(null, { status: feed }) : new Response(feed, { headers: { etag: `"${id}"` } });
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const rss = (items: [string, number][], site: string) =>
+  `<rss><channel>${items
+    .map(([title, at], i) => `<item><title>${title}</title><link>https://${site}.test/${i}</link><pubDate>${new Date(at).toUTCString()}</pubDate></item>`)
+    .join("")}</channel></rss>`;
+
+async function round(from: number) {
+  for (let i = 0; i < 4; i++) await runMinute(env, from + i * MINUTE);
+}
+const clusters = () => env.DB.raw.prepare("SELECT * FROM clusters").all() as Record<string, unknown>[];
+
+async function client() {
+  const call = (path: string, method = "GET", body?: unknown, cookie = "") =>
+    api.request(`https://app.test/api${path}`, {
+      method,
+      headers: { cookie, origin: "https://app.test", "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }, env);
+  const response = await call("/login", "POST", { password: "dogru-parola" });
+  const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
+  return (path: string, method?: string, body?: unknown) => call(path, method, body, cookie);
+}
+
+test("dört dakikada her kaynak bir kez okunur", () => {
+  const ids = [0, 1, 2, 3].flatMap((i) => sourcesForMinute(START + i * MINUTE).map((s) => s.id));
+  expect(ids.sort()).toEqual(SOURCES.map((s) => s.id).sort());
+});
+
+test("üç kaynaktaki olay bir kez bildirilir", async () => {
+  await setSetting(env.DB, "app", JSON.stringify({ mode: "live" }));
+  const request = await client();
+  expect((await request("/push/subscribe", "POST", await phone())).status).toBe(200);
+  feeds = {
+    aa: rss([["Balıkesir'de fabrikada patlama: 5 ölü", START - 5 * MINUTE], ["Hava yarın ısınıyor mu", START - MINUTE]], "aa"),
+    trt: rss([["Balıkesir'deki fabrika patlamasında 5 kişi öldü", START - 4 * MINUTE]], "trt"),
+  };
+  await round(START);
+  expect(pushes).toHaveLength(0);
+
+  feeds.ntv = rss([["Balıkesir'de fabrika patlaması: 5 ölü var", START]], "ntv");
+  await round(START + 4 * MINUTE);
+  await round(START + 8 * MINUTE);
+  expect(pushes).toHaveLength(1);
+  expect(clusters().filter((c) => c.state === "sent")).toHaveLength(1);
+
+  const { articles } = await (await request("/articles?section=turkiye")).json() as { articles: { source_count: number }[] };
+  expect(articles.map((a) => a.source_count).sort()).toEqual([1, 3, 3, 3]);
+});
+
+test("eski haber bildirim üretmez", async () => {
+  await setSetting(env.DB, "app", JSON.stringify({ mode: "live" }));
+  feeds = { aa: rss([["Van'da 6,1 büyüklüğünde deprem", START - 5 * 60 * MINUTE]], "aa") };
+  await round(START);
+  expect(clusters()).toMatchObject([{ state: null }]);
+});
+
+test("ulaşmayan bildirim üç kez denenir, ölü kayıt silinir", async () => {
+  await setSetting(env.DB, "app", JSON.stringify({ mode: "live" }));
+  const request = await client();
+  await request("/push/subscribe", "POST", await phone());
+  feeds = { aa: rss([["Van'da 6,1 büyüklüğünde deprem", START]], "aa") };
+  pushStatus = 500;
+  await round(START);
+  await round(START + 4 * MINUTE);
+  expect(pushes).toHaveLength(3);
+  expect(clusters()[0]!.state).toBe("failed");
+
+  pushStatus = 410;
+  expect((await request("/push/test", "POST")).status).toBe(502);
+  expect(env.DB.raw.prepare("SELECT * FROM push_subscriptions").all()).toHaveLength(0);
+});
+
+test("bozuk kaynak diğerini durdurmaz ve düzelince temizlenir", async () => {
+  feeds = { aa: 403, "bbc-tr": rss([["Dünyadan bir haber başlığı", START]], "bbc") };
+  await runMinute(env, START); // aa ve bbc-tr aynı dakikada
+  const state = (id: string) => env.DB.raw.prepare("SELECT * FROM sources WHERE id = ?").get(id);
+  expect(state("aa")).toMatchObject({ failures: 1, last_error: "HTTP 403" });
+  expect(state("bbc-tr")).toMatchObject({ failures: 0, etag: '"bbc-tr"' });
+  feeds.aa = 304;
+  await runMinute(env, START + 4 * MINUTE);
+  expect(state("aa")).toMatchObject({ failures: 0, last_error: null });
+});
+
+test("parolasız erişim yok, çok denemede kilitlenir", async () => {
+  const anonymous = (path: string, init?: RequestInit) => api.request(`https://app.test/api${path}`, init, env);
+  for (const path of ["/articles", "/settings", "/push/key", "/sources", "/important", "/yok"]) {
+    expect((await anonymous(path)).status).toBe(401);
+  }
+  const attempt = (password: string) =>
+    anonymous("/login", { method: "POST", body: JSON.stringify({ password }), headers: { "content-type": "application/json" } });
+  for (let i = 0; i < 10; i++) expect((await attempt("yanlis")).status).toBe(401);
+  expect((await attempt("dogru-parola")).status).toBe(429);
+});
+
+test("parola tanımlı değilse kimse giremez", async () => {
+  env.APP_PASSWORD = "";
+  const response = await api.request("https://app.test/api/login", {
+    method: "POST", body: JSON.stringify({ password: "" }), headers: { "content-type": "application/json" },
+  }, env);
+  expect(response.status).toBe(500);
+});
+
+test("bildirim anahtarı bir kez üretilir", async () => {
+  const request = await client();
+  const key = async () => ((await (await request("/push/key")).json()) as { key: string }).key;
+  const first = await key();
+  expect(Buffer.from(first, "base64url")).toHaveLength(65);
+  expect(await key()).toBe(first);
+});
+
+test("haber listesi sayfalanır", async () => {
+  feeds = { aa: rss(Array.from({ length: 25 }, (_, i) => [`Başlık ${i}`, START - i * MINUTE]), "aa"),
+    trt: rss(Array.from({ length: 25 }, (_, i) => [`Diğer ${i}`, START - i * MINUTE]), "trt") };
+  await round(START);
+  const request = await client();
+  type Page = { articles: { id: number }[]; next: string | null };
+  const first = (await (await request("/articles")).json()) as Page;
+  const second = (await (await request(`/articles?before=${first.next}`)).json()) as Page;
+  expect(second.next).toBeNull();
+  expect(new Set([...first.articles, ...second.articles].map((a) => a.id)).size).toBe(50);
+});

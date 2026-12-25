@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "haberin-olsun",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "dist",
+    "not_found_handling": "single-page-application",
+    // Yalnızca API istekleri Worker'ı çalıştırır; statik dosyalar ücretsiz sunulur.
+    "run_worker_first": ["/api/*"]
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "haberin-olsun", "migrations_dir": "migrations" }
+  ],
+  "observability": { "enabled": true }
+}

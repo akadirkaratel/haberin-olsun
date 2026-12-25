@@ -1,0 +1,80 @@
+import { useEffect, useState } from "react";
+import { api, ApiError, type SourceInfo } from "./lib/api.ts";
+import { renewPush } from "./lib/push.ts";
+import { Feed } from "./pages/Feed.tsx";
+import { Important } from "./pages/Important.tsx";
+import { Login } from "./pages/Login.tsx";
+import { SettingsPage } from "./pages/SettingsPage.tsx";
+
+const TABS = [
+  { id: "akis", label: "Akış" },
+  { id: "onemli", label: "Önemli" },
+  { id: "ayarlar", label: "Ayarlar" },
+] as const;
+
+type Tab = (typeof TABS)[number]["id"];
+
+function tabFromHash(): Tab {
+  return TABS.find((tab) => `#${tab.id}` === location.hash)?.id ?? "akis";
+}
+
+export function App() {
+  const [session, setSession] = useState<"loading" | "in" | "out" | "error">("loading");
+  const [sources, setSources] = useState<SourceInfo[]>([]);
+  const [tab, setTab] = useState(tabFromHash);
+
+  async function start() {
+    try {
+      setSources((await api<{ sources: SourceInfo[] }>("/sources")).sources);
+      setSession("in");
+      renewPush().catch(console.error);
+    } catch (error) {
+      setSession(error instanceof ApiError && error.status === 401 ? "out" : "error");
+    }
+  }
+
+  useEffect(() => {
+    const ended = () => setSession("out");
+    const moved = () => setTab(tabFromHash());
+    window.addEventListener("oturum-bitti", ended);
+    window.addEventListener("hashchange", moved);
+    void start();
+    return () => {
+      window.removeEventListener("oturum-bitti", ended);
+      window.removeEventListener("hashchange", moved);
+    };
+  }, []);
+
+  if (session === "loading") return null;
+  if (session === "out") return <Login onLogin={start} />;
+  if (session === "error") {
+    return (
+      <main className="grid min-h-dvh place-content-center gap-4 p-6 text-center">
+        <p>Uygulama açılamadı. Bağlantını kontrol et.</p>
+        <button className="rounded-lg bg-raised px-4 py-3 font-medium" onClick={start}>Yeniden dene</button>
+      </main>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-2xl pb-[calc(4.5rem+env(safe-area-inset-bottom))]">
+      {tab === "akis" && <Feed sources={sources} />}
+      {tab === "onemli" && <Important sources={sources} />}
+      {tab === "ayarlar" && <SettingsPage sources={sources} />}
+      <nav className="fixed inset-x-0 bottom-0 border-t border-line bg-page pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto flex max-w-2xl">
+          {TABS.map(({ id, label }) => (
+            <a
+              key={id}
+              href={`#${id}`}
+              aria-current={tab === id ? "page" : undefined}
+              className={`flex-1 py-4 text-center text-sm font-medium ${tab === id ? "text-accent" : "text-muted"}`}
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+      </nav>
+    </div>
+  );
+}
