@@ -4,6 +4,8 @@ export interface FeedItem {
   title: string;
   summary: string;
   image: string | null;
+  /** RSS <source>: haberi yayımlayan yer (haber toplayan akışlarda). */
+  publisher: string | null;
   publishedAt: number | null;
 }
 
@@ -51,7 +53,7 @@ function value(raw: string): string {
   return raw.slice(9, end < 0 ? undefined : end);
 }
 
-function plain(raw: string): string {
+export function plain(raw: string): string {
   const html = value(raw).slice(0, 4000);
   return decode(html.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 }
@@ -90,7 +92,9 @@ function parseItem(block: string, atom: boolean): FeedItem | null {
   const image =
     value(tag(block, "image")) ||
     value(tag(block, "imageUrl")) ||
-    attribute(block, /<(?:media:thumbnail|media:content|enclosure)\b[^>]*?\b(?:url|href)="([^"]+)"/);
+    // YouTube'da media:content videonun kendisidir; küçük görsel önce gelir.
+    attribute(block, /<media:thumbnail\b[^>]*?\burl="([^"]+)"/) ||
+    attribute(block, /<(?:media:content|enclosure)\b[^>]*?\b(?:url|href)="([^"]+)"/);
   const date = Date.parse(value(tag(block, atom ? "published" : "pubDate")) || value(tag(block, "updated")));
   const clean = cleanUrl(url);
 
@@ -100,6 +104,7 @@ function parseItem(block: string, atom: boolean): FeedItem | null {
     title,
     summary: summary.length > MAX_SUMMARY ? `${summary.slice(0, MAX_SUMMARY - 1).trimEnd()}…` : summary,
     image: httpUrl(image)?.protocol === "https:" ? image.trim() : null,
+    publisher: atom ? null : plain(tag(block, "source")) || null,
     publishedAt: Number.isNaN(date) ? null : date,
   };
 }

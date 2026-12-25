@@ -4,13 +4,16 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setSetting } from "../worker/db/queries.ts";
 import type { Database, Env, Statement } from "../worker/env.ts";
 import { runMinute } from "../worker/feeds/fetch.ts";
+import { discoverFeed, newsFeedUrl, runJournalists } from "../worker/feeds/journalists.ts";
 import { SOURCES, sourcesForMinute } from "../worker/feeds/sources.ts";
 import { api } from "../worker/routes/api.ts";
 
 /** D1 yerine bellekte gerçek SQLite. */
 function memoryDb(): Database & { raw: DatabaseSync } {
   const raw = new DatabaseSync(":memory:");
-  raw.exec(readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"));
+  for (const file of ["0001_init.sql", "0002_journalists.sql"]) {
+    raw.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+  }
   const statement = (sql: string, args: unknown[] = []): Statement => {
     const rows = () => raw.prepare(sql).all(...(args as never[]));
     return {
@@ -50,7 +53,7 @@ beforeEach(() => {
       pushes.push(input);
       return new Response(null, { status: pushStatus });
     }
-    const id = SOURCES.find((s) => s.url === input)!.id;
+    const id = SOURCES.find((s) => s.url === input)?.id ?? input;
     const feed = feeds[id] ?? 503;
     return typeof feed === "number" ? new Response(null, { status: feed }) : new Response(feed, { headers: { etag: `"${id}"` } });
   });
@@ -141,7 +144,7 @@ test("bozuk kaynak diğerini durdurmaz ve düzelince temizlenir", async () => {
 
 test("parolasız erişim yok, çok denemede kilitlenir", async () => {
   const anonymous = (path: string, init?: RequestInit) => api.request(`https://app.test/api${path}`, init, env);
-  for (const path of ["/articles", "/settings", "/push/key", "/sources", "/important", "/yok"]) {
+  for (const path of ["/articles", "/settings", "/push/key", "/sources", "/important", "/journalists", "/posts", "/yok"]) {
     expect((await anonymous(path)).status).toBe(401);
   }
   const attempt = (password: string) =>
@@ -176,4 +179,83 @@ test("haber listesi sayfalanır", async () => {
   const second = (await (await request(`/articles?before=${first.next}`)).json()) as Page;
   expect(second.next).toBeNull();
   expect(new Set([...first.articles, ...second.articles].map((a) => a.id)).size).toBe(50);
+});
+
+type Journalists = { journalists: { id: number; kind: string; last_error: string | null }[] };
+type Posts = { posts: { title: string; name: string; publisher: string | null; image: string | null }[] };
+const googleItem = (title: string, at: number) =>
+  `<rss><channel><item><title>${title} - Örnek Gazete</title><link>https://news.google.com/rss/articles/${at}?oc=5</link>
+   <pubDate>${new Date(at).toUTCString()}</pubDate><description>&lt;a href="x"&gt;${title}&lt;/a&gt;</description>
+   <source url="https://ornek.test">Örnek Gazete</source></item></channel></rss>`;
+
+test("adıyla eklenen gazetecinin haberleri gelir, 15 dakikada bir yenilenir, çıkarınca silinir", async () => {
+  const request = await client();
+  const url = newsFeedUrl("Ayşe Örnek");
+  expect(new URL(url).searchParams.get("q")).toBe('"Ayşe Örnek" when:7d');
+  const now = Date.now();
+  feeds[url] = googleItem("İlk haber", now - MINUTE);
+  const added = (await (await request("/journalists", "POST", { name: " Ayşe  Örnek " })).json()) as Journalists;
+  expect(added.journalists).toMatchObject([{ kind: "haber", last_error: null }]);
+  const titles = async () => ((await (await request("/posts?name=Ay%C5%9Fe%20%C3%96rnek")).json()) as Posts).posts;
+  expect(await titles()).toMatchObject([{ title: "İlk haber", name: "Ayşe Örnek", publisher: "Örnek Gazete" }]);
+  expect((await request("/journalists", "POST", { name: "Ayşe Örnek" })).status).toBe(400);
+
+  feeds[url] = googleItem("İkinci haber", now);
+  await runJournalists(env, now + 5 * MINUTE);
+  expect(await titles()).toHaveLength(1);
+  await runJournalists(env, now + 16 * MINUTE);
+  expect((await titles()).map((p) => p.title)).toEqual(["İkinci haber", "İlk haber"]);
+  expect(clusters()).toHaveLength(0);
+
+  await request(`/journalists/${added.journalists[0]!.id}`, "DELETE");
+  expect(await titles()).toHaveLength(0);
+});
+
+test("YouTube kanalı sayfasından bulunur, yanıt vermezse sonra yeniden denenir", async () => {
+  const request = await client();
+  const feed = `https://www.youtube.com/feeds/videos.xml?channel_id=UC${"a".repeat(22)}`;
+  feeds["https://www.youtube.com/@ornek"] = `<html><link rel="alternate" type="application/rss+xml" title="RSS" href="${feed}"></html>`;
+  const added = (await (await request("/journalists", "POST", { name: "Ali Örnek", address: "youtube.com/@ornek" })).json()) as { error?: string };
+  expect(added.error).toContain("503"); // www'siz adres tanımlı değil
+  const saved = (await (await request("/journalists", "POST", { name: "Ali Örnek", address: "https://www.youtube.com/@ornek" })).json()) as Journalists;
+  expect(saved.journalists).toMatchObject([{ kind: "youtube", last_error: "HTTP 503" }]);
+
+  const now = Date.now() + 16 * MINUTE;
+  feeds[feed] = `<feed><entry><title>Yayın</title><link rel="alternate" href="https://www.youtube.com/watch?v=1"/>
+    <published>${new Date(now).toISOString()}</published><media:group><media:content url="https://www.youtube.com/v/1"/>
+    <media:thumbnail url="https://i.ytimg.com/1.jpg"/></media:group></entry></feed>`;
+  await runJournalists(env, now);
+  const { posts } = (await (await request("/posts")).json()) as Posts;
+  expect(posts).toMatchObject([{ title: "Yayın", image: "https://i.ytimg.com/1.jpg" }]);
+});
+
+test("Telegram kanalı okunur, akışı olmayan site Google Haberler'de aranır", async () => {
+  const request = await client();
+  const at = new Date(Date.now() - MINUTE).toISOString();
+  feeds["https://t.me/s/ornekkanal"] = `<div class="tgme_widget_message" data-post="ornekkanal/7">
+    <i class="tgme_widget_message_user_photo"><img src="https://cdn.test/yuz.jpg"></i>
+    <i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn.test/a.jpg')"></i><time class="message_video_duration">0:04</time>
+    <div class="tgme_widget_message_text js-message_reply_text">Alıntı</div>
+    <div class="tgme_widget_message_text js-message_text" dir="auto"><b>İlk satır</b><br/><br/>Devamı &amp; sonu.</div>
+    <time datetime="${at}" class="time">12:00</time></div>
+    <div class="tgme_widget_message" data-post="ornekkanal/8"><time datetime="${at}" class="time">12:01</time></div>`;
+  const add = async (name: string, address: string) => (await request("/journalists", "POST", { name, address })).json();
+  expect(await add("Can Örnek", "t.me/ornekkanal")).toMatchObject({ journalists: [{ kind: "telegram", last_error: null }] });
+  const { posts } = (await (await request("/posts")).json()) as Posts;
+  expect(posts).toMatchObject([
+    { url: "https://t.me/ornekkanal/7", title: "İlk satır", summary: "Devamı & sonu.", image: "https://cdn.test/a.jpg", published_at: Date.parse(at) },
+  ]);
+  expect(await add("Can Örnek", "https://t.me/yokkanal1")).toMatchObject({ error: expect.stringContaining("Akış okunamadı") });
+
+  feeds["https://www.ornek.test/yazar/can"] = "<html></html>";
+  feeds[newsFeedUrl("Can Örnek", "ornek.test")] = googleItem("Köşe yazısı", Date.now() - MINUTE);
+  expect(await add("Can Örnek", "https://www.ornek.test/yazar/can")).toMatchObject({ journalists: [{}, { kind: "yazi", last_error: null }] });
+});
+
+test("yazar sayfasında tüm sitenin akışı kabul edilmez", () => {
+  const link = (href: string) => `<link rel="alternate" type="application/rss+xml" href="${href}">`;
+  const page = new URL("https://gazete.test/yazar/ayse/");
+  expect(discoverFeed(link("/feed/") + link("/yazar/ayse/feed/"), page)).toBe("https://gazete.test/yazar/ayse/feed/");
+  expect(discoverFeed(link("/feed/"), page)).toBeNull();
+  expect(discoverFeed(link("/comments/feed/") + link("/feed/"), new URL("https://ayse.test/"))).toBe("https://ayse.test/feed/");
 });

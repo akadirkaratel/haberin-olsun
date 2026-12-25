@@ -9,7 +9,8 @@
     // Yalnızca API istekleri Worker'ı çalıştırır; statik dosyalar ücretsiz sunulur.
     "run_worker_first": ["/api/*"]
   },
-  "triggers": { "crons": ["* * * * *"] },
+  // İlki haber kaynaklarını, ikincisi gazetecileri okur (worker/index.ts).
+  "triggers": { "crons": ["* * * * *", "*/2 * * * *"] },
   "d1_databases": [
     { "binding": "DB", "database_name": "haberin-olsun", "migrations_dir": "migrations" }
   ],

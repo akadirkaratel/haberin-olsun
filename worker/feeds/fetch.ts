@@ -8,7 +8,8 @@ import { StoryIndex, tokenize } from "../importance/cluster.ts";
 import { criticalMatch, decide, startOfDayInIstanbul } from "../importance/rules.ts";
 import { sendNotice } from "../push/send.ts";
 import type { Settings } from "../settings.ts";
-import { parseFeed } from "./parse.ts";
+import type { FeedItem } from "./parse.ts";
+import { readFeed } from "./read.ts";
 import { SOURCES, sourcesForMinute, type Source } from "./sources.ts";
 
 const MINUTE = 60_000;
@@ -16,20 +17,11 @@ const DAY = 1440 * MINUTE;
 const KEEP_DAYS = 30;
 
 async function collect(env: Env, source: Source, state: SourceState | undefined, settings: Settings, now: number) {
-  const headers = new Headers({
-    accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
-    "user-agent": "Mozilla/5.0 (compatible; HaberinOlsun/1.0; kisisel RSS okuyucu)",
-  });
-  if (state?.etag) headers.set("if-none-match", state.etag);
-  if (state?.last_modified) headers.set("if-modified-since", state.last_modified);
-
-  const response = await fetch(source.url, { headers, signal: AbortSignal.timeout(10_000) });
-  if (response.status === 304) {
-    await markSuccess(env.DB, source.id, now, state?.etag ?? null, state?.last_modified ?? null);
+  const { items, etag, last_modified } = await readFeed(source.url, state);
+  if (!items) {
+    await markSuccess(env.DB, source.id, now, etag, last_modified);
     return;
   }
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const items = parseFeed(await response.text());
   if (items.length === 0) throw new Error("Akışta haber bulunamadı");
 
   const known = await knownKeys(env.DB, source.id, items.map((item) => item.key));
@@ -42,10 +34,10 @@ async function collect(env: Env, source: Source, state: SourceState | undefined,
   });
   if (fresh.length > 0) await store(env, source, fresh, settings, now);
   // Kayıt başarılı olmadan etag saklanmaz; yoksa yarım kalan haberler bir daha okunmaz.
-  await markSuccess(env.DB, source.id, now, response.headers.get("etag"), response.headers.get("last-modified"));
+  await markSuccess(env.DB, source.id, now, etag, last_modified);
 }
 
-async function store(env: Env, source: Source, items: ReturnType<typeof parseFeed>, settings: Settings, now: number) {
+async function store(env: Env, source: Source, items: FeedItem[], settings: Settings, now: number) {
   const since = now - settings.windowMinutes * MINUTE;
   const index = new StoryIndex();
   for (const { clusterId, tokens } of await recentTokens(env.DB, source.lang, since)) index.add(clusterId, tokens);

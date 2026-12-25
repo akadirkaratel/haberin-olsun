@@ -11,6 +11,7 @@ test("Atom okur, takip parametresini atar, güvensiz bağlantıyı eler", () => 
       title: 'Ankara\'da "büyük" tören & geçit',
       summary: 'Özet "metni"',
       image: "https://cdn.ntv.com.tr/a.jpg",
+      publisher: null,
       publishedAt: Date.parse("2026-12-24T18:11:06Z"),
     },
   ]);
