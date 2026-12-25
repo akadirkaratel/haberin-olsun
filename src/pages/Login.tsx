@@ -21,6 +21,7 @@ export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
 
   return (
     <main className="mx-auto grid min-h-dvh max-w-sm content-center p-6">
+      <img src="/icons/icon-192.png" alt="" className="mb-5 size-24 rounded-full" />
       <h1 className="text-3xl font-bold tracking-tight">Haberin Olsun</h1>
       <form onSubmit={submit} className="mt-8 grid gap-3">
         <label htmlFor="password" className="text-sm font-medium">Parola</label>
@@ -31,10 +32,10 @@ export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
           required
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="rounded-lg border border-line bg-raised px-4 py-3 text-base"
+          className="rounded-full border border-line bg-raised px-5 py-3 text-base"
         />
         {error && <p role="alert" className="text-sm text-accent">{error}</p>}
-        <button disabled={busy} className="rounded-lg bg-ink px-4 py-3 font-semibold text-page disabled:opacity-60">
+        <button disabled={busy} className="crescent-button">
           Giriş yap
         </button>
       </form>

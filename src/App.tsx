@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Crescent } from "./components/Crescent.tsx";
 import { api, ApiError, type SourceInfo } from "./lib/api.ts";
 import { renewPush } from "./lib/push.ts";
 import { Feed } from "./pages/Feed.tsx";
@@ -51,7 +52,7 @@ export function App() {
     return (
       <main className="grid min-h-dvh place-content-center gap-4 p-6 text-center">
         <p>Uygulama açılamadı. Bağlantını kontrol et.</p>
-        <button className="rounded-lg bg-raised px-4 py-3 font-medium" onClick={start}>Yeniden dene</button>
+        <button className="crescent-button" onClick={start}>Yeniden dene</button>
       </main>
     );
   }
@@ -68,8 +69,9 @@ export function App() {
               key={id}
               href={`#${id}`}
               aria-current={tab === id ? "page" : undefined}
-              className={`flex-1 py-4 text-center text-sm font-medium ${tab === id ? "text-accent" : "text-muted"}`}
+              className={`grid flex-1 justify-items-center gap-1 pt-2 pb-3 text-sm font-medium ${tab === id ? "text-accent" : "text-muted"}`}
             >
+              <Crescent className={`size-5 ${tab === id ? "" : "opacity-35"}`} />
               {label}
             </a>
           ))}

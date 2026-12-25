@@ -3,6 +3,7 @@
 @theme {
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --color-accent: light-dark(#b3261e, #ff8a7f);
+  --color-crescent: light-dark(#e0483e, #b3261e);
   --color-page: light-dark(#ffffff, #14151a);
   --color-raised: light-dark(#f4f4f6, #1f2128);
   --color-line: light-dark(#e3e4e8, #30333c);
@@ -19,3 +20,53 @@ body {
 }
 
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/*
+ * Hilal biçimleri. Yazılar düz zeminde kalsın diye hilal, düğmenin sol kenarına çizilir.
+ * --cut: hilali oyan dairenin rengi (düğmenin kendi rengi).
+ */
+@utility crescent-button {
+  --cut: var(--color-ink);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 3.25rem;
+  border-radius: 9999px;
+  background: var(--cut);
+  color: var(--color-page);
+  padding-inline: 3.75rem;
+  font-weight: 600;
+
+  &::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    left: 0;
+    aspect-ratio: 1;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 68% 50%, var(--cut) 42%, var(--color-crescent) 43.5%);
+  }
+
+  &:disabled { opacity: 0.6; }
+}
+
+@utility crescent-button-quiet {
+  --cut: var(--color-raised);
+  color: var(--color-ink);
+}
+
+/* Açma kapama düğmesi: kapalıyken boş halka, açıkken hilal. */
+@utility crescent-check {
+  appearance: none;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  border: 2px solid var(--color-muted);
+
+  &:checked {
+    border-color: var(--color-accent);
+    background: radial-gradient(circle at 72% 50%, var(--color-page) 47%, var(--color-accent) 50%);
+  }
+}

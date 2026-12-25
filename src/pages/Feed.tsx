@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArticleCard } from "../components/ArticleCard.tsx";
+import { Crescent } from "../components/Crescent.tsx";
 import { api, type Article, type SourceInfo } from "../lib/api.ts";
 
 const SECTIONS = [
@@ -59,19 +60,21 @@ export function Feed({ sources }: { sources: SourceInfo[] }) {
       <header className="sticky top-0 z-10 border-b border-line bg-page px-4 pt-4">
         <div className="flex items-center justify-between gap-4">
           <h1 className="text-xl font-bold tracking-tight">Haberin Olsun</h1>
-          <button onClick={() => void load()} disabled={busy} className="py-2 text-sm font-medium text-muted">
+          <button onClick={() => void load()} disabled={busy} className="flex items-center gap-1.5 py-2 text-sm font-medium text-muted">
+            <Crescent className={`size-4 ${busy ? "motion-safe:animate-spin" : ""}`} />
             {busy ? "Yükleniyor" : "Yenile"}
           </button>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <div className="flex gap-5">
+          <div className="flex gap-4">
             {SECTIONS.map(({ id, label }) => (
               <button
                 key={id}
                 aria-pressed={section === id}
                 onClick={() => { setSection(id); setSource(""); }}
-                className={`border-b-2 py-3 text-sm font-medium ${section === id ? "border-accent" : "border-transparent text-muted"}`}
+                className={`flex items-center gap-1.5 py-3 text-sm font-medium ${section === id ? "" : "text-muted"}`}
               >
+                <Crescent className={`size-3.5 ${section === id ? "text-accent" : "opacity-35"}`} />
                 {label}
               </button>
             ))}
@@ -80,7 +83,7 @@ export function Feed({ sources }: { sources: SourceInfo[] }) {
             aria-label="Kaynak"
             value={source}
             onChange={(event) => setSource(event.target.value)}
-            className="max-w-36 bg-page py-3 text-right text-sm text-muted"
+            className="max-w-32 bg-page py-3 text-right text-sm text-muted"
           >
             <option value="">Tüm kaynaklar</option>
             {sources.filter((s) => !section || s.section === section).map((s) => (
@@ -105,7 +108,8 @@ export function Feed({ sources }: { sources: SourceInfo[] }) {
         ))}
       </ul>
       {page?.next && (
-        <button onClick={() => void load(page.next!)} disabled={busy} className="w-full py-5 text-sm font-medium text-muted">
+        <button onClick={() => void load(page.next!)} disabled={busy} className="flex w-full items-center justify-center gap-2 py-5 text-sm font-medium text-muted">
+          <Crescent className={`size-4 ${busy ? "motion-safe:animate-spin" : ""}`} />
           Daha eski haberler
         </button>
       )}

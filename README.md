@@ -37,3 +37,9 @@ Testler: `npm test`.
 Uygulama deneme modunda başlar: önemli bulduğu haberleri **Önemli** sekmesinde toplar ama bildirim göndermez.
 Seçimler doğru görünüyorsa **Ayarlar > Önemli haberleri bildir** kutusunu aç. Eşikler, sessiz saatler ve kritik kelimeler
 de oradan değişir. Kaynak listesi `worker/feeds/sources.ts` dosyasındadır.
+
+## Simge
+
+Mustafa Kemal'in 1922 tarihli kalpaklı portresi, Agence Meurisse, Bibliothèque nationale de France
+([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Mustapha_Kemal_g%C3%A9n%C3%A9ralissime_des_arm%C3%A9es_K%C3%A9malistes_(gros_plan)_-_btv1b9053984d.jpg),
+kamu malı). Fotoğraf yalnızca kırpılıp boyutlandırıldı.

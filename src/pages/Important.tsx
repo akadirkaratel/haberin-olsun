@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Crescent } from "../components/Crescent.tsx";
 import { api, type SourceInfo, type Story } from "../lib/api.ts";
 import { ago } from "../lib/time.ts";
 
@@ -36,7 +37,10 @@ export function Important({ sources }: { sources: SourceInfo[] }) {
           <li key={story.id} className="border-b border-line">
             <a href={story.url} target="_blank" rel="noopener noreferrer" className="block px-4 py-4 active:bg-raised">
               <p className="text-xs text-muted">
-                <span className="font-semibold text-accent">{story.reason}</span>, {ago(story.decided_at)}
+                <span className="mr-2 inline-flex items-center gap-1 align-bottom font-semibold text-accent">
+                  <Crescent className="size-3" />{story.reason}
+                </span>
+                {ago(story.decided_at)}
               </p>
               <h2 className="mt-1 text-[1.05rem] leading-snug font-semibold text-pretty">{story.title}</h2>
               <p className="mt-1 text-sm text-muted">

@@ -35,14 +35,14 @@ export function PushToggle() {
           <button
             disabled={busy}
             onClick={() => run(() => api("/push/test", "POST"), "Deneme bildirimi gönderildi.")}
-            className="rounded-lg bg-ink px-4 py-3 font-semibold text-page disabled:opacity-60"
+            className="crescent-button"
           >
             Deneme bildirimi gönder
           </button>
           <button
             disabled={busy}
             onClick={() => run(disablePush, "Bildirimler kapatıldı.")}
-            className="rounded-lg border border-line px-4 py-3 text-sm font-medium"
+            className="crescent-button crescent-button-quiet"
           >
             Bildirimleri kapat
           </button>
@@ -51,7 +51,7 @@ export function PushToggle() {
         <button
           disabled={busy || active === null}
           onClick={() => run(enablePush, "Bildirimler açıldı.")}
-          className="rounded-lg bg-ink px-4 py-3 font-semibold text-page disabled:opacity-60"
+          className="crescent-button"
         >
           Bildirimleri aç
         </button>

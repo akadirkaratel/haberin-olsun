@@ -1,4 +1,5 @@
 import type { Article } from "../lib/api.ts";
+import { Crescent } from "./Crescent.tsx";
 import { ago } from "../lib/time.ts";
 
 export function ArticleCard({ article, source }: { article: Article; source: string }) {
@@ -8,7 +9,11 @@ export function ArticleCard({ article, source }: { article: Article; source: str
         <div className="min-w-0 flex-1">
           <p className="text-xs text-muted">
             <span className="font-semibold text-ink">{source}</span>, {ago(article.published_at)}
-            {article.source_count > 1 && <>, <span className="font-semibold text-accent">{article.source_count} kaynakta</span></>}
+            {article.source_count > 1 && 
+              <span className="ml-2 inline-flex items-center gap-1 align-bottom font-semibold text-accent">
+                <Crescent className="size-3" />{article.source_count} kaynakta
+              </span>
+            }
           </p>
           <h2 className="mt-1 text-[1.05rem] leading-snug font-semibold text-pretty">{article.title}</h2>
           {article.summary && <p className="mt-1 line-clamp-2 text-sm text-muted">{article.summary}</p>}

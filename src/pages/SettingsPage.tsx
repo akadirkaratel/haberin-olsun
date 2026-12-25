@@ -92,7 +92,7 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
                 type="checkbox"
                 checked={settings.mode === "live"}
                 onChange={(event) => change("mode", event.target.checked ? "live" : "observe")}
-                className="size-6 accent-accent"
+                className="crescent-check"
               />
             </Row>
             {settings.mode === "observe" && (
@@ -112,7 +112,7 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
                 type="checkbox"
                 checked={settings.quietEnabled}
                 onChange={(event) => change("quietEnabled", event.target.checked)}
-                className="size-6 accent-accent"
+                className="crescent-check"
               />
             </Row>
             <Row label="Başlangıç">
@@ -129,7 +129,7 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
               <textarea rows={8} value={keywords} onChange={(e) => { setKeywords(e.target.value); setMessage(""); }} className={INPUT} />
             </label>
             <Row label="En düşük deprem büyüklüğü">{number("minMagnitude", 1, 10, 0.1)}</Row>
-            <button onClick={save} className="rounded-lg bg-ink px-4 py-3 font-semibold text-page">Ayarları kaydet</button>
+            <button onClick={save} className="crescent-button">Ayarları kaydet</button>
           </Group>
         </>
       )}
@@ -149,7 +149,7 @@ export function SettingsPage({ sources }: { sources: SourceInfo[] }) {
       </Group>
 
       <div className="px-4 py-6">
-        <button onClick={signOut} className="w-full rounded-lg border border-line px-4 py-3 text-sm font-medium">Çıkış yap</button>
+        <button onClick={signOut} className="crescent-button crescent-button-quiet w-full">Çıkış yap</button>
       </div>
     </main>
   );
